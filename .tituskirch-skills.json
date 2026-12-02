@@ -37,9 +37,7 @@
     "labels": {
       "exclude": ["stack:*", "autorelease:*", "dependencies"]
     },
-    "github": {
-      "template": null
-    }
+    "template": null
   },
   "docs": {
     "preset": "package",
