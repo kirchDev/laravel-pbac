@@ -2,7 +2,7 @@
 
 # A Packagist package: the tag is what Composer resolves, so nothing is
 # published from here.
-name: Release Please
+name: Release
 
 on:
   push:
