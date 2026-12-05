@@ -11,7 +11,7 @@
 [![Laravel Version](https://img.shields.io/packagist/dependency-v/kirchdev/laravel-pbac/illuminate%2Fsupport?style=flat-square&label=laravel&color=ff2d20)](https://packagist.org/packages/kirchdev/laravel-pbac)
 [![License: MIT](https://img.shields.io/packagist/l/kirchdev/laravel-pbac.svg?style=flat-square&color=10b981)](LICENSE)
 
-**Looking for Laravel Rust or Laravel Go?** → [laravel-rust-pbac](https://github.com/kirchDev/laravel-rust-pbac) · [laravel-go-pbac](https://github.com/kirchDev/laravel-go-pbac)
+**Looking for Laravel for Rust or Laravel for Go?** → [laravel-rust-pbac](https://github.com/kirchDev/laravel-rust-pbac) · [laravel-go-pbac](https://github.com/kirchDev/laravel-go-pbac)
 
 </div>
 
