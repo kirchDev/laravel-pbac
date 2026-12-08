@@ -41,7 +41,10 @@ final readonly class PolicyEvaluator
                 return Decision::deny('pbac.policy_denied', (new DecisionTrace)->add('policy_denied', ['id' => $entry->id, 'name' => $entry->name]));
             }
 
-            if ($result === true && $entry->permission_id !== null && $this->allowsInContext($entry, $activeId, $recordId, $record instanceof HasPbacContext, $ownerId)) {
+            if ($result === true
+                && ($user === null || $user instanceof Model)
+                && $entry->permission_id !== null
+                && $this->allowsInContext($entry, $activeId, $recordId, $record instanceof HasPbacContext, $ownerId)) {
                 $allowed ??= $entry;
             }
         }

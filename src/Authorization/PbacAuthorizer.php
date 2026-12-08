@@ -12,7 +12,7 @@ use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
-// PermissionResolver lives in the same namespace; no extra import.
+use KirchDev\Pbac\Support\DatabaseTransactions;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\Target;
 use Throwable;
@@ -52,14 +52,14 @@ final class PbacAuthorizer implements Authorizer
 
         $cacheKey = $this->cacheKey($actor, $ability, $target, $context);
 
-        if ($this->cache->has($cacheKey)) {
+        $cacheable = ! DatabaseTransactions::active();
+        if ($cacheable && $this->cache->has($cacheKey)) {
             $decision = $this->cache->get($cacheKey);
             $this->remember($decision);
 
             return $decision;
         }
 
-        $cacheable = true;
         $decision = $this->inspectFresh($actor, $ability, $record, $context, $cacheable);
         if ($cacheable) {
             $this->cache->put($cacheKey, $decision);

@@ -7,6 +7,7 @@ namespace KirchDev\Pbac\Authorization;
 use Illuminate\Database\Eloquent\Model;
 use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Models\Permission;
+use KirchDev\Pbac\Support\DatabaseTransactions;
 
 /**
  * Request-scoped lookup for {@see Permission} models by name.
@@ -25,16 +26,23 @@ final class PermissionResolver implements Resettable
 
     public function resolve(string $ability): ?Model
     {
-        if (array_key_exists($ability, $this->resolved)) {
+        $cacheable = ! DatabaseTransactions::active();
+        if ($cacheable && array_key_exists($ability, $this->resolved)) {
             return $this->resolved[$ability];
         }
 
         /** @var class-string<Model> $permissionModel */
         $permissionModel = config('pbac.models.permission');
 
-        return $this->resolved[$ability] = $permissionModel::query()
+        $permission = $permissionModel::query()
             ->where('name', $ability)
             ->first();
+
+        if ($cacheable) {
+            $this->resolved[$ability] = $permission;
+        }
+
+        return $permission;
     }
 
     /**
