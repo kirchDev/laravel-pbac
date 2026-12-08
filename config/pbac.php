@@ -35,6 +35,9 @@ return [
     // Short names for application classes implementing PermissionCondition.
     'conditions' => [],
 
+    // Short names for application classes implementing AccessPolicy.
+    'policies' => [],
+
     /*
     |--------------------------------------------------------------------------
     | Table Names
@@ -51,6 +54,8 @@ return [
         'permissions' => 'permissions',
         'role_has_permissions' => 'role_has_permissions',
         'model_has_roles' => 'model_has_roles',
+        'policies' => 'policies',
+        'policy_has_permissions' => 'policy_has_permissions',
         'assignment_locks' => 'pbac_assignment_locks',
     ],
 

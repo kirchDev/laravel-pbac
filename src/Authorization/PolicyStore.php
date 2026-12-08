@@ -1,0 +1,118 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KirchDev\Pbac\Authorization;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use KirchDev\Pbac\Contracts\AccessPolicy;
+use KirchDev\Pbac\Support\ModelIdentifier;
+use stdClass;
+
+final class PolicyStore
+{
+    public function __construct(private readonly DecisionCache $cache) {}
+
+    /** @return class-string<AccessPolicy> */
+    public function registeredClass(string $name): string
+    {
+        $class = config('pbac.policies', [])[$name] ?? null;
+        if ($name === '' || ! is_string($class) || ! is_subclass_of($class, AccessPolicy::class)) {
+            throw new InvalidArgumentException("Unregistered access policy [{$name}].");
+        }
+
+        return $class;
+    }
+
+    /**
+     * Create an entry, or replace its settings and permission links together.
+     *
+     * @param  list<string>  $permissions
+     */
+    public function save(string $name, string $appliesTo, bool $allPermissions = false, array $permissions = [], ?Model $context = null, int|string|null $id = null): int|string
+    {
+        $this->registeredClass($name);
+        if (! in_array($appliesTo, ['users', 'guests', 'all'], true)) {
+            throw new InvalidArgumentException('Choose users, guests or all for the policy audience.');
+        }
+
+        $scope = $context === null ? null : ModelIdentifier::fromModel($context);
+        $attributes = ['name' => $name, 'applies_to' => $appliesTo, 'all_permissions' => $allPermissions, 'context_type' => $scope?->type, 'context_id' => $scope?->id];
+
+        $id = DB::transaction(function () use ($id, $attributes, $permissions) {
+            if ($id === null) {
+                $id = match (config('pbac.keys.primary_key_type', 'id')) {
+                    'uuid' => (string) Str::uuid7(),
+                    'ulid' => (string) Str::ulid(),
+                    default => null,
+                };
+                if ($id === null) {
+                    $id = $this->query()->insertGetId($attributes);
+                } else {
+                    $this->query()->insert(['id' => $id] + $attributes);
+                }
+            } else {
+                $this->validateId($id);
+                $entry = $this->query()->where('id', $id);
+                $entry->lockForUpdate()->firstOrFail();
+                $entry->update($attributes);
+            }
+
+            $links = DB::table(config('pbac.table_names.policy_has_permissions', 'policy_has_permissions'));
+            $links->where('policy_id', $id)->delete();
+
+            /** @var class-string<Model> $permission */
+            $permission = config('pbac.models.permission');
+            $key = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
+            $rows = [];
+            foreach ($permissions as $ability) {
+                $permissionId = $permission::query()->where('name', $ability)->firstOrFail()->getKey();
+                $rows[$permissionId] = ['policy_id' => $id, $key => $permissionId];
+            }
+            $links->insert(array_values($rows));
+
+            return $id;
+        });
+        $this->cache->reset();
+
+        return $id;
+    }
+
+    /** @return Collection<int, stdClass> */
+    public function entries(): Collection
+    {
+        return $this->query()->orderBy('id')->get();
+    }
+
+    public function setEnabled(int|string $id, bool $enabled): void
+    {
+        $this->validateId($id);
+        $entry = $this->query()->where('id', $id);
+        if ($entry->update(['enabled' => $enabled]) === 0 && ! $entry->exists()) {
+            throw new InvalidArgumentException("Unknown policy entry [{$id}].");
+        }
+        $this->cache->reset();
+    }
+
+    private function validateId(int|string $id): void
+    {
+        $valid = match (config('pbac.keys.primary_key_type', 'id')) {
+            'uuid' => Str::isUuid((string) $id),
+            'ulid' => Str::isUlid((string) $id),
+            default => filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false,
+        };
+        if (! $valid) {
+            throw new InvalidArgumentException("Invalid policy entry ID [{$id}].");
+        }
+    }
+
+    private function query(): Builder
+    {
+        return DB::table(config('pbac.table_names.policies', 'policies'));
+    }
+}

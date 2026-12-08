@@ -93,7 +93,7 @@ Gate::inspect('posts.update');  // ✅ Response with trace (if enabled)
 
 ## 🏢 Multi-tenant authorization
 
-A role belongs to one context type or is global. The assignment identifies the individual context model. The same role definition serves every project. Its context type is fixed at creation, even when the role has no assignments. Create a new role if you need another type.
+A role belongs to one context type or is global. The assignment identifies the individual context model. The same role definition serves every project. Its context type is fixed at creation, even when the role has no assignments. Direct writes through `Role::query()->update()`, `upsert()` or `DB::table()` bypass this check, and an assignment whose context type no longer matches the role grants nothing. Create a new role if you need another type.
 
 ```php
 use App\Models\Project;
@@ -146,6 +146,52 @@ $user->can('posts.update', $post);
 Each matching role can grant access independently. A missing record, unavailable condition or exception makes that grant inapplicable. Checks involving conditions use the current actor, active context and record each time. `permissionNames()` lists only grants that apply without a record.
 
 Repeating the same grant and condition is idempotent. To change or clear its condition, call `revokePermissionTo()` for the same permission and target, then grant it again.
+
+### Policies independent of roles
+
+An application policy implements `KirchDev\Pbac\Contracts\AccessPolicy`. Return `false` to deny, `true` to allow, or `null` to leave the decision to other policies and role grants. The actor is null for guests. The final parameter carries the original Gate arguments, including a class name for a check such as `Gate::allows('create', Project::class)`.
+
+```php
+namespace App\Authorization;
+
+use Illuminate\Database\Eloquent\Model;
+use KirchDev\Pbac\Contracts\AccessPolicy;
+
+final class ArchivedProject implements AccessPolicy
+{
+    public function decide(mixed $user, string $permission, ?Model $context, ?Model $record, array $arguments): ?bool
+    {
+        return false; // The stored entry scopes this deny to an archived project and its write permissions.
+    }
+}
+```
+
+Register the class under a short name in `config/pbac.php`, then configure an entry using existing permission names.
+
+```php
+'policies' => ['archived-project' => App\Authorization\ArchivedProject::class],
+```
+
+```php
+use KirchDev\Pbac\Facades\Pbac;
+
+$id = Pbac::policies()->save(
+    'archived-project',
+    appliesTo: 'all',
+    permissions: ['projects.update', 'projects.delete'],
+    context: $project,
+);
+```
+
+Choose `users`, `guests` or `all` for the audience. Omit the context for an entry that applies everywhere. Use `allPermissions: true` for every permission. An empty permission list on a selective entry matches nothing, including after its last linked permission is deleted. Calling `save()` creates a separate entry each time. Pass `id: $id` to replace an entry’s settings and permission links in one transaction. Its enabled state is preserved.
+
+PBAC checks policies before reading a cached role decision. Any matching denial takes precedence, including for administrators. A failure loading or running an applicable policy counts as a denial. Otherwise, an allowance can grant a permission that exists in the database even when the actor has no roles. For an unknown ability, only denials from all-permission entries apply. The configured Laravel fallback handles the rest. With `manage_existing_permissions_only` disabled, an unknown ability stays denied.
+
+A scoped denial applies when its context is active, when the record belongs to that context through `HasPbacContext`, or when the record is the context itself. A scoped allowance requires the matching active context and cannot grant access to another context’s records. Context type and ID are case-sensitive. `permissionNames()` lists role grants only. A policy can deny a listed permission or allow a permission absent from the list.
+
+Use `php artisan pbac:policy` to list entry IDs and `php artisan pbac:policy --disable=ID` to disable a single entry while preserving its settings. Both commands work with a missing or broken policy class. To enable it again, call `Pbac::policies()->setEnabled($id, true)`.
+
+Laravel runs `Gate::before` callbacks in registration order. A callback registered earlier can decide before PBAC runs. Code that performs no permission check is outside policy enforcement.
 
 ### Roles inherited through membership
 
@@ -279,27 +325,29 @@ Pbac::withUnredactedTrace(function () use ($user, $post) {
 | When you delete…                    | These rows go away automatically                                       |
 | :---------------------------------- | :--------------------------------------------------------------------- |
 | A `Role`                            | Permission grants, role assignments and assignments limited to it.     |
-| A `Permission`                      | Permission grants referencing it.                                      |
+| A `Permission`                      | Role grants and policy links referencing it.                           |
 | A `HasRoles` model through Eloquent | On hard deletion, its held assignments and memberships in its context. |
 
 Inherited access requires a live holder on each check, including after a soft or bulk deletion. Restoring a soft-deleted team restores access through its retained assignments.
 
 Bulk deletes, quiet deletes and raw SQL bypass Eloquent’s deletion callbacks. When hard-deleting holders this way, clean both sides of `model_has_roles` in the same transaction before reusing a model ID. Match the holder by `model_type` and the configured model key, and its members by `context_type` and `context_id`. Apply the same cleanup to context models that do not use `HasRoles`. Capture audit records before deletion.
 
+In that transaction, also delete the holder’s row from `pbac_assignment_locks` (configurable via `pbac.table_names.assignment_locks`). Match its `holder` column to `hash('sha256', $morphType . "\0" . (string) $id)` using the holder’s morph class and persisted primary key.
+
 ## ⚙️ Configuration highlights
 
 `config/pbac.php` is heavily parameterised — see the file for inline docs. Most common knobs:
 
-| Key                              | What it controls                                                                                 |
-| :------------------------------- | :----------------------------------------------------------------------------------------------- |
-| `models.*`                       | Swap any of the 4 Eloquent models (Role / Permission / RoleAssignment / RolePermission).         |
-| `table_names.*`                  | Override defaults if they collide with existing tables.                                          |
-| `keys.*`                         | `id` / `uuid` / `ulid` for primary keys, model morphs, target morphs. Set **before** migrations. |
-| `column_names.*`                 | Pivot and morph key column names (handy for UUID setups).                                        |
-| `gate.fallback_to_laravel_gates` | Whether unmatched abilities fall back to native Laravel gates.                                   |
-| `trace.enabled`                  | Capture per-decision explanations. Redacted in prod by default.                                  |
-| `cache.*`                        | Reserved. Direct, unconditional decisions use the request cache. Conditions run on every check.  |
-| `register_octane_reset_listener` | Reset scoped state at Octane worker boundaries.                                                  |
+| Key                              | What it controls                                                                                                            |
+| :------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- |
+| `models.*`                       | Swap any of the 4 Eloquent models (Role / Permission / RoleAssignment / RolePermission).                                    |
+| `table_names.*`                  | Override defaults if they collide with existing tables.                                                                     |
+| `keys.*`                         | `id` / `uuid` / `ulid` for primary keys, model morphs, target morphs. Set **before** migrations.                            |
+| `column_names.*`                 | Pivot and morph key column names (handy for UUID setups).                                                                   |
+| `gate.fallback_to_laravel_gates` | Whether unmatched abilities fall back to native Laravel gates.                                                              |
+| `trace.enabled`                  | Capture per-decision explanations. Redacted in prod by default.                                                             |
+| `cache.*`                        | Reserved. Direct, unconditional role decisions use the request cache. Policies and conditions run on each applicable check. |
+| `register_octane_reset_listener` | Reset scoped state at Octane worker boundaries.                                                                             |
 
 ## 🔁 Migrating from `spatie/laravel-permission`
 
@@ -319,6 +367,8 @@ and multi-tenancy differences and the built-in import command:
 
 On MySQL and MariaDB, the identity migration makes morph aliases, string keys and condition names case-sensitive. Role names retain their column collation. If your application has foreign keys into PBAC’s string role or permission IDs, coordinate their conversion with the published migration. Package-owned references are converted together.
 
+Version 0.7.2 shipped migrations 001–004. If you also published migrations from an intermediate `dev` build, check `php artisan migrate:status` before migrating or retrying a failed upgrade. For a pending `add_role_inheritance` (006) or `preserve_exact_model_identities` (008), compare the published file with the current package source and apply its revisions under the existing filename, preserving your local customizations.
+
 <details>
 <summary>Migrations are publish-only (breaking)</summary>
 
@@ -335,8 +385,8 @@ php artisan vendor:publish --tag=pbac-migrations
 Published copies are stamped with the moment you publish them, so they slot into your own migration
 timeline rather than carrying the package's dates into your repository.
 
-**If you already published them** from an earlier release, this is a no-op: publishing reuses the
-filenames you already have, so nothing is duplicated and `php artisan migrate` finds nothing new.
+**If you already published migrations**, publishing keeps the existing copies under their original
+filenames and adds newly shipped migrations.
 
 **If you relied on the auto-load and never published**, this is a breaking change and needs a hand.
 Your database already has the pbac tables, but recorded them under the package's own filenames —

@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Database\Eloquent\Model;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PermissionResolver;
+use KirchDev\Pbac\Authorization\PolicyStore;
 use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
@@ -25,6 +26,11 @@ final class PbacManager implements Resettable
         private readonly DecisionCache $decisionCache,
         private readonly PermissionResolver $permissionResolver,
     ) {}
+
+    public function policies(): PolicyStore
+    {
+        return app(PolicyStore::class);
+    }
 
     public function currentContext(): ?Model
     {

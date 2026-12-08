@@ -30,11 +30,6 @@ beforeEach(function () {
     Artisan::registerCommand(app(MigrateFromSpatieCommand::class));
 
     // Rerun the package migrations under the renamed targets.
-    Schema::dropIfExists('model_has_roles');
-    Schema::dropIfExists('role_has_permissions');
-    Schema::dropIfExists('permissions');
-    Schema::dropIfExists('roles');
-
     $this->artisan('migrate:fresh')->run();
     $this->migratePackageMigrations();
 

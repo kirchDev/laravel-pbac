@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Facade;
 use KirchDev\Pbac\PbacManager;
 
 /**
+ * @method static \KirchDev\Pbac\Authorization\PolicyStore policies()
  * @method static \Illuminate\Database\Eloquent\Model|null currentContext()
  * @method static void setContext(?\Illuminate\Database\Eloquent\Model $context)
  * @method static mixed inContext(?\Illuminate\Database\Eloquent\Model $context, \Closure $callback)

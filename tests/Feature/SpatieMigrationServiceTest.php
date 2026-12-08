@@ -16,11 +16,6 @@ beforeEach(function () {
         'model_has_roles' => 'pbac_model_has_roles',
     ]);
 
-    Schema::dropIfExists('model_has_roles');
-    Schema::dropIfExists('role_has_permissions');
-    Schema::dropIfExists('permissions');
-    Schema::dropIfExists('roles');
-
     $this->artisan('migrate:fresh')->run();
     $this->migratePackageMigrations();
 
