@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Migrations\Migration;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use KirchDev\Pbac\Migrations\PreparesRoleContexts;
@@ -18,7 +17,7 @@ return new class extends Migration
 
     public string $legacyScopeColumn = 'organisation_id';
 
-    public function up(): void
+    private function migrateRoleContexts(): void
     {
         $roles = config('pbac.table_names.roles', 'roles');
         $assignments = config('pbac.table_names.model_has_roles', 'model_has_roles');
@@ -47,7 +46,7 @@ return new class extends Migration
             throw new RuntimeException('Conflicting roles: '.implode(', ', $conflicts));
         }
 
-        $columnToDrop = $this->makeRoomForContextType($roles, $scope);
+        $columnToDrop = $this->prepareLegacyRoleScope($roles, $scope);
         $this->prepareContextColumns($roles, $assignments, $role);
         if ($groups->isNotEmpty() && $this->legacyContextModel !== null) {
             $type = (new $this->legacyContextModel)->getMorphClass();
@@ -68,47 +67,24 @@ return new class extends Migration
                 }
             });
         }
-        $this->dropLegacyRoleScope($roles, $columnToDrop);
+        $this->finishRoleScope($roles, $columnToDrop);
     }
 
     private function legacyColumn(string $roles): ?string
     {
         $relocated = $this->indexedOrganisationColumn($roles, 'roles_legacy_context_type_index');
-        if ($relocated !== null) {
-            if (strtolower($this->legacyScopeColumn) !== 'context_type') {
-                throw new RuntimeException('Set legacyScopeColumn in the published migration to context_type.');
+        $indexed = $relocated !== null ? 'context_type' : $this->indexedOrganisationColumn($roles);
+        $candidates = $indexed === null ? $this->unindexedLegacyColumns($roles) : [$indexed];
+        foreach ($candidates as $candidate) {
+            if ($this->sameColumn($candidate, $this->legacyScopeColumn)) {
+                return $relocated ?? $candidate;
             }
-
-            return $relocated;
         }
-        $original = $this->indexedOrganisationColumn($roles) ?? $this->possibleUnindexedOrganisationColumn($roles);
-        if ($original !== null && $original !== $this->legacyScopeColumn) {
-            throw new RuntimeException('Set legacyScopeColumn in the published migration to '.$original.'.');
-        }
-        // The new role namespace reuses these names after the old column is gone.
-        if ($original === null && in_array(strtolower($this->legacyScopeColumn), ['context_type', 'pbac_global'], true)) {
-            return null;
+        if ($candidates !== []) {
+            throw new RuntimeException('Set legacyScopeColumn to the original organisation foreign key name in the published migration.');
         }
 
-        return Schema::hasColumn($roles, $this->legacyScopeColumn) ? $this->legacyScopeColumn : null;
-    }
-
-    private function makeRoomForContextType(string $roles, string $scope): string
-    {
-        if (strtolower($scope) !== 'context_type') {
-            return $scope;
-        }
-        // The index follows the rename, including when InnoDB commits it before an interruption.
-        if (! Schema::hasIndex($roles, 'roles_legacy_context_type_index')) {
-            Schema::table($roles, fn (Blueprint $table) => $table->index($scope, 'roles_legacy_context_type_index'));
-        }
-        $temporary = 'pbac_legacy_context_type';
-        for ($suffix = 1; Schema::hasColumn($roles, $temporary); $suffix++) {
-            $temporary = 'pbac_legacy_context_type_'.$suffix;
-        }
-        Schema::table($roles, fn (Blueprint $table) => $table->renameColumn($scope, $temporary));
-
-        return $temporary;
+        return null;
     }
 
     /** @return array<int,string> */

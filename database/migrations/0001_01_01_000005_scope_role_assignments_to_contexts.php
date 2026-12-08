@@ -12,19 +12,16 @@ return new class extends Migration
 {
     use PreparesRoleContexts;
 
-    public function up(): void
+    private function migrateRoleContexts(): void
     {
         $roles = config('pbac.table_names.roles', 'roles');
         $assignments = config('pbac.table_names.model_has_roles', 'model_has_roles');
         $role = config('pbac.column_names.role_pivot_key') ?: 'role_id';
         $model = config('pbac.column_names.model_morph_key', 'model_id');
 
-        $scope = $this->indexedOrganisationColumn($roles);
-        if ($scope === null && $this->possibleUnindexedOrganisationColumn($roles) !== null) {
+        $scope = $this->indexedOrganisationColumn($roles, 'roles_legacy_context_type_index') ?? $this->indexedOrganisationColumn($roles);
+        if ($scope === null && $this->unindexedLegacyColumns($roles) !== []) {
             throw new RuntimeException('An earlier migration may have removed the organisation index. Publish pbac-organisation-upgrade, set legacyScopeColumn and legacyContextModel in its migration, then rerun migrate.');
-        }
-        if ($scope === null && Schema::hasColumn($roles, 'organisation_id')) {
-            $scope = 'organisation_id';
         }
         if ($scope !== null && DB::table($roles)->whereNotNull($scope)->exists()) {
             throw new RuntimeException('Publish pbac-organisation-upgrade and configure its migration before running migrate again.');
@@ -35,25 +32,26 @@ return new class extends Migration
         }
 
         if ($scope !== null) {
-            $this->dropLegacyRoleScope($roles, $scope);
+            $scope = $this->prepareLegacyRoleScope($roles, $scope);
         }
         $this->prepareContextColumns($roles, $assignments, $role);
+        $this->finishRoleScope($roles, $scope);
+        $this->installGlobalIndex($roles, ['name'], 'roles_global_name_unique');
         if (Schema::hasIndex($roles, 'roles_name_unique')) {
             Schema::table($roles, fn (Blueprint $table) => $table->dropUnique('roles_name_unique'));
         }
 
-        $this->installIndexes($roles, ['name'], 'roles_name_context_unique', 'roles_global_name_unique');
-        $this->installIndexes($assignments, [$role, 'model_type', $model], 'model_has_roles_context_unique', 'model_has_roles_global_unique', true);
+        $keys = [$role, 'model_type', $model];
+        if (! Schema::hasIndex($assignments, 'model_has_roles_context_unique')) {
+            // The role ID already fixes the assignment's context type.
+            Schema::table($assignments, fn (Blueprint $table) => $table->unique([...$keys, 'context_id'], 'model_has_roles_context_unique'));
+        }
+        $this->installGlobalIndex($assignments, $keys, 'model_has_roles_global_unique');
     }
 
     /** @param list<string> $keys */
-    private function installIndexes(string $table, array $keys, string $typed, string $global, bool $hasId = false): void
+    private function installGlobalIndex(string $table, array $keys, string $global): void
     {
-        if (! Schema::hasIndex($table, $typed)) {
-            // The role ID already fixes the assignment's context type.
-            $columns = [...$keys, $hasId ? 'context_id' : 'context_type'];
-            Schema::table($table, fn (Blueprint $blueprint) => $blueprint->unique($columns, $typed));
-        }
         if (Schema::hasIndex($table, $global)) {
             return;
         }

@@ -381,7 +381,58 @@ function interruptAfterMigrationQuery(Closure $matches): void
     });
 }
 
-it('reaches the fresh schema through the published migrations and preserves legacy assignments', function (string $installation, string $key = 'tenant_key') {
+function configurePublishedOrganisationUpgrade(string $file, string $key): void
+{
+    file_put_contents($file, str_replace(
+        ['public ?string $legacyContextModel = null;', "public string \$legacyScopeColumn = 'organisation_id';"],
+        ['public ?string $legacyContextModel = \\'.Project::class.'::class;', "public string \$legacyScopeColumn = '{$key}';"],
+        file_get_contents($file),
+    ));
+}
+
+function copyRoleMigrationFixtures(array $sources, string $database, bool $applicationColumn): void
+{
+    foreach ($sources as $path) {
+        $source = file_get_contents($path);
+        if ($applicationColumn && str_ends_with($path, '_create_roles_table.php')) {
+            $source = str_replace("\$table->string('name');", "\$table->string('label')->nullable();\n            \$table->string('name');", $source);
+        }
+        file_put_contents($database.'/migrations/'.basename($path), $source);
+    }
+}
+
+it('preserves an application column between id and name on an unscoped installation', function (bool $legacy, bool $publishUpgrade) {
+    $originalDatabase = $this->app->databasePath();
+    $database = publishAgainst($this->app);
+    try {
+        config(['pbac.organisation.enabled' => false]);
+        $sources = $legacy ? glob(__DIR__.'/../Fixtures/migrations-0.7/*.php') : array_slice(packageMigrationSources(), 0, 4);
+        copyRoleMigrationFixtures($sources, $database, true);
+        $this->artisan('migrate:fresh')->assertSuccessful();
+        $role = DB::table('roles')->insertGetId(['name' => 'editor', 'label' => 'Editorial staff']);
+        DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => 'user', 'model_id' => 30]);
+
+        (new PbacServiceProvider($this->app))->register()->boot();
+        $this->artisan('vendor:publish', ['--tag' => 'pbac-migrations'])->assertSuccessful();
+        if ($publishUpgrade) {
+            $this->artisan('vendor:publish', ['--tag' => 'pbac-organisation-upgrade'])->assertSuccessful();
+            [$file] = glob($database.'/migrations/*_convert_organisation_roles_to_contexts.php');
+            configurePublishedOrganisationUpgrade($file, 'label');
+        } elseif ($legacy) {
+            interruptAfterMigrationQuery(fn (string $sql) => str_contains($sql, 'drop') && str_contains($sql, 'roles_name_unique'));
+            expect(fn () => $this->artisan('migrate')->run())->toThrow(RuntimeException::class, 'Migration interrupted');
+        }
+        $this->artisan('migrate')->assertSuccessful();
+        expect(DB::table('roles')->where('id', $role)->whereNull('context_type')->value('label'))->toBe('Editorial staff')
+            ->and(DB::table('model_has_roles')->where('role_id', $role)->whereNull('context_type')->whereNull('context_id')->count())->toBe(1);
+    } finally {
+        removeTemporaryDirectory($database);
+        $this->app->useDatabasePath($originalDatabase);
+        $this->restoreBaselineSchema();
+    }
+})->with(['fresh' => false, '0.7' => true])->with(['normal tag' => false, 'both tags' => true]);
+
+it('reaches the fresh schema through the published migrations and preserves legacy assignments', function (string $installation, string $key = 'tenant_key', bool $applicationColumn = false) {
     $schema = static function (): array {
         $tables = [];
         foreach (packageTables() as $table) {
@@ -403,9 +454,7 @@ it('reaches the fresh schema through the published migrations and preserves lega
                 'pbac.organisation.enabled' => $installation !== 'organisations disabled',
                 'pbac.column_names.organisation_foreign_key' => $key,
             ]);
-            foreach (glob(__DIR__.'/../Fixtures/migrations-0.7/*.php') as $path) {
-                copy($path, $database.'/migrations/'.basename($path));
-            }
+            copyRoleMigrationFixtures(glob(__DIR__.'/../Fixtures/migrations-0.7/*.php'), $database, $applicationColumn);
         }
         $this->artisan('migrate:fresh')->assertSuccessful();
         if ($legacy) {
@@ -417,6 +466,9 @@ it('reaches the fresh schema through the published migrations and preserves lega
                 DB::table('roles')->insert(['id' => $role, 'name' => 'editor', $key => $tenant]);
                 DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => 'user', 'model_id' => 30]);
             }
+        }
+        if ($applicationColumn) {
+            DB::table('roles')->where('id', 9)->update(['label' => 'Editorial staff']);
         }
 
         if ($retryRename) {
@@ -439,15 +491,23 @@ it('reaches the fresh schema through the published migrations and preserves lega
             (new PbacServiceProvider($this->app))->register()->boot();
             $this->artisan('vendor:publish', ['--tag' => 'pbac-organisation-upgrade'])->assertSuccessful();
             [$file] = glob($database.'/migrations/*_convert_organisation_roles_to_contexts.php');
-            $source = str_replace(
-                ['public ?string $legacyContextModel = null;', "public string \$legacyScopeColumn = 'organisation_id';"],
-                ['public ?string $legacyContextModel = \\'.Project::class.'::class;', "public string \$legacyScopeColumn = '{$key}';"],
-                file_get_contents($file),
-            );
-            file_put_contents($file, $source);
+            if ($interrupted) {
+                $wrong = require $file;
+                $wrong->legacyScopeColumn = $key === 'Context_Type' && DB::getDriverName() === 'pgsql' ? 'context_type' : 'wrong_key';
+                expect(fn () => $wrong->up())->toThrow(fn (RuntimeException $error) => expect($error->getMessage())
+                    ->toBe('Set legacyScopeColumn to the original organisation foreign key name in the published migration.'));
+                expect(pbacDatabaseSnapshot())->toBe($before);
+            }
+            // SQLite and InnoDB resolve either spelling to the same stored column.
+            $configuredKey = $interrupted && $key === 'Context_Type' && DB::getDriverName() !== 'pgsql' ? 'context_type' : $key;
+            configurePublishedOrganisationUpgrade($file, $configuredKey);
         }
         if ($retryRename) {
             interruptAfterMigrationQuery(fn (string $sql) => str_contains($sql, 'rename column'));
+            expect(fn () => $this->artisan('migrate')->run())->toThrow(RuntimeException::class, 'Migration interrupted');
+        } elseif ($applicationColumn && $key === 'tenant_key') {
+            $quoted = DB::connection()->getQueryGrammar()->wrap($key);
+            interruptAfterMigrationQuery(fn (string $sql) => str_contains($sql, 'drop '.$quoted) || str_contains($sql, 'drop column '.$quoted));
             expect(fn () => $this->artisan('migrate')->run())->toThrow(RuntimeException::class, 'Migration interrupted');
         }
         if ($installation === 'empty organisation column' && $key === 'tenant_key' && DB::getDriverName() === 'sqlite') {
@@ -457,7 +517,7 @@ it('reaches the fresh schema through the published migrations and preserves lega
             expect(pbacDatabaseSnapshot())->toBe($before);
         }
         $this->artisan('migrate')->assertSuccessful();
-        if ($hasScopes && in_array($key, ['context_type', 'pbac_global'], true)) {
+        if ($hasScopes && in_array(strtolower($key), ['context_type', 'pbac_global'], true)) {
             // A crash after the last DDL statement may leave the conversion pending.
             DB::table('migrations')->where('migration', basename($file, '.php'))->delete();
             $this->artisan('migrate')->assertSuccessful();
@@ -465,6 +525,10 @@ it('reaches the fresh schema through the published migrations and preserves lega
         if ($retryRename) {
             expect(DB::table('roles')->where('id', 9)->value('pbac_legacy_context_type'))->toBe('application value');
             Schema::table('roles', fn (Blueprint $table) => $table->dropColumn('pbac_legacy_context_type'));
+        }
+        if ($applicationColumn) {
+            expect(DB::table('roles')->where('id', 9)->whereNull('context_type')->value('label'))->toBe('Editorial staff');
+            Schema::table('roles', fn (Blueprint $table) => $table->dropColumn('label'));
         }
         expect($schema())->toBe($expected);
         if ($legacy) {
@@ -480,13 +544,16 @@ it('reaches the fresh schema through the published migrations and preserves lega
         $this->app->useDatabasePath($originalDatabase);
         $this->restoreBaselineSchema();
     }
-})->with([
-    'fresh', 'organisations disabled', 'empty organisation column', 'organisation roles',
-    'interrupted 005' => ['interrupted 005'],
-    'interrupted 005 with a context_type key' => ['interrupted 005', 'context_type'],
-    'interrupted colliding key rename' => ['interrupted key rename', 'context_type'],
-    'generated index column name used as a legacy key' => ['organisation roles', 'pbac_global'],
-    'temporary name used as a legacy key' => ['organisation roles', 'pbac_legacy_context_type'],
-    'empty context_type key' => ['empty organisation column', 'context_type'],
-    'populated context_type key' => ['organisation roles', 'context_type'],
-]);
+})->with(function () {
+    yield 'fresh' => ['fresh'];
+    foreach (['organisations disabled', 'empty organisation column', 'organisation roles', 'interrupted 005'] as $installation) {
+        foreach (['organisation_id', 'tenant_key', 'context_type', 'Context_Type'] as $key) {
+            yield "{$installation} with {$key}" => [$installation, $key];
+        }
+    }
+    yield 'interrupted colliding key rename' => ['interrupted key rename', 'context_type'];
+    yield 'generated index column name used as a legacy key' => ['organisation roles', 'pbac_global'];
+    yield 'temporary name used as a legacy key' => ['organisation roles', 'pbac_legacy_context_type'];
+    yield 'organisation roles beside an application column' => ['organisation roles', 'tenant_key', true];
+    yield 'interrupted 005 beside an application column' => ['interrupted 005', 'Context_Type', true];
+});
