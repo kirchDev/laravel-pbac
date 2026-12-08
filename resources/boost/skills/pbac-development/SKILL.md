@@ -108,10 +108,10 @@ context is redacted by default; `Pbac::withUnredactedTrace(fn () => ...)` lifts 
 - Create the roles and permissions the test needs, assign, then assert `$user->can(...)`.
 - For a context-scoped assertion, wrap it in `Pbac::inContext()` and assert the
   negative case outside the scope too — that is where cache bleed would show up.
-- Grant through the package's own API. The decision cache clears itself on those paths —
-  `assignRole`/`removeRole`/`syncRoles`, `Role::givePermissionTo()`/`revokePermissionTo()`, and any
-  `saved` or `deleted` on a `Role` or `Permission`. A write that goes around them
-  (`$role->permissions()->attach(...)`, a raw insert into a pivot) fires no model event and clears
-  nothing, so a check taken before it keeps its cached answer.
+- `assignRole`, `removeRole`, `syncRoles`, `givePermissionTo` and `revokePermissionTo` clear the
+  decision cache even when Eloquent events are muted. The `saved` and `deleted` events on roles,
+  permissions and role-permission pivots also clear it. A relationship attachment that saves a new
+  pivot fires its model events. Raw pivot writes bypass these events and can leave cached decisions
+  stale. Conditional grants are evaluated on every check.
 - Deleting a `Role` or `Permission` cascades to the pivot tables; deleting a host model does **not**
   (the morph side has no foreign key). Assert that clean-up yourself if the application relies on it.
