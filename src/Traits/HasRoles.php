@@ -77,7 +77,7 @@ trait HasRoles
     {
         return $this->withLockedRoleAssignments(function () use ($roles): void {
             [$roles, $scope, $restriction] = $this->assignmentArguments($roles);
-            $keys = $this->resolveRoleKeys($roles, $scope, lock: true);
+            $keys = $this->resolveRoleKeys($roles, $scope);
             $relation = $this->rolesIn($scope)->wherePivot('only_for_role_id', $restriction);
             $this->applyRoleAssignments($relation, [(string) $restriction => array_fill_keys($keys, true)], false);
         });
@@ -93,7 +93,7 @@ trait HasRoles
         return $this->withLockedRoleAssignments(function () use ($roles): void {
             [$roles, $scope, $restriction] = $this->assignmentArguments($roles);
             $relation = $this->rolesIn($scope);
-            $query = $relation->newPivotQuery()->whereIn($relation->getRelatedPivotKeyName(), $this->resolveRoleKeys($roles, $scope, lock: true));
+            $query = $relation->newPivotQuery()->whereIn($relation->getRelatedPivotKeyName(), $this->resolveRoleKeys($roles, $scope));
             if ($restriction !== null) {
                 $query->where('only_for_role_id', $restriction);
             }
@@ -114,7 +114,7 @@ trait HasRoles
             foreach ($roles as $entry) {
                 $restriction = is_array($entry) ? $this->restrictionKey($entry['onlyForRole'], $scope) : null;
                 $role = is_array($entry) ? $entry['role'] : $entry;
-                $key = $this->resolveRoleKeys([$role], $scope, lock: true)[0];
+                $key = $this->resolveRoleKeys([$role], $scope)[0];
                 $groups[(string) $restriction][$key] = true;
             }
             $this->applyRoleAssignments($this->rolesIn($scope), $groups, true);
@@ -227,7 +227,7 @@ trait HasRoles
             throw new InvalidArgumentException('A membership restriction requires a context.');
         }
 
-        return $this->resolveRoleKeys([$onlyForRole], ModelIdentifier::fromModel($this), lock: true)[0];
+        return $this->resolveRoleKeys([$onlyForRole], ModelIdentifier::fromModel($this))[0];
     }
 
     private function assignmentContext(bool $global, ?Model $context): ?ModelIdentifier
@@ -262,15 +262,12 @@ trait HasRoles
      * @param  iterable<Role|string|int>  $roles
      * @return list<int|string>
      */
-    private function resolveRoleKeys(iterable $roles, ?ModelIdentifier $scope, bool $lock = false): array
+    private function resolveRoleKeys(iterable $roles, ?ModelIdentifier $scope): array
     {
         $model = $this->roles()->getRelated();
         $keys = [];
         foreach ($roles as $role) {
             $query = $model->newQuery()->where('context_type', $scope?->type);
-            if ($lock) {
-                $query->sharedLock();
-            }
             if ($role instanceof Role || is_int($role)) {
                 $found = $query->whereKey($role instanceof Role ? ModelIdentifier::persistedKey($role) : $role)->firstOrFail();
             } else {

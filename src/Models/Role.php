@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace KirchDev\Pbac\Models;
 
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
-use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
@@ -35,31 +33,20 @@ class Role extends Model
         static::deleted(fn (): null => self::flushPbacDecisionCache());
     }
 
-    /** @param Builder<static> $query */
-    protected function performUpdate(Builder $query): bool
+    /** @return array<string, mixed> */
+    protected function getDirtyForUpdate(): array
     {
-        if (! $this->isDirty('context_type')) {
-            return parent::performUpdate($query);
+        $dirty = parent::getDirtyForUpdate();
+        if (array_key_exists('context_type', $dirty)) {
+            // A partial select may omit the original type, even if the caller supplied the same value.
+            if (array_key_exists('context_type', $this->getRawOriginal())
+                || $this->setKeysForSaveQuery($this->newModelQuery())->toBase()->value('context_type') !== $dirty['context_type']) {
+                throw new InvalidArgumentException('A role’s context type cannot be changed after creation.');
+            }
+            unset($dirty['context_type']);
         }
 
-        $connection = $this->getConnection();
-
-        return $connection->transaction(function () use ($query, $connection): bool {
-            if ($connection instanceof SQLiteConnection) {
-                // Reserve the SQLite writer before reading any assignments.
-                (clone $query)->toBase()->whereRaw('0 = 1')->update(['context_type' => null]);
-            }
-            $current = $this->setKeysForSaveQuery(clone $query)->lockForUpdate()->firstOrFail(['context_type']);
-            $roleKey = config('pbac.column_names.role_pivot_key') ?: 'role_id';
-            if ($current->getRawOriginal('context_type') !== $this->getAttribute('context_type') && $connection
-                ->table(config('pbac.table_names.model_has_roles', 'model_has_roles'))
-                ->where($roleKey, $this->getKeyForSaveQuery())->orWhere('only_for_role_id', $this->getKeyForSaveQuery())
-                ->lockForUpdate()->first([$roleKey]) !== null) {
-                throw new InvalidArgumentException('Remove the role’s assignments and membership restrictions before changing its context type.');
-            }
-
-            return parent::performUpdate($query);
-        });
+        return $dirty;
     }
 
     public function getTable(): string

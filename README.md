@@ -93,7 +93,7 @@ Gate::inspect('posts.update');  // ✅ Response with trace (if enabled)
 
 ## 🏢 Multi-tenant authorization
 
-A role belongs to one context type or is global. The assignment identifies the individual context model. The same role definition serves every project. Remove assignments that use the role, including membership restrictions, before changing its context type.
+A role belongs to one context type or is global. The assignment identifies the individual context model. The same role definition serves every project. Its context type is fixed at creation, even when the role has no assignments. Create a new role if you need another type.
 
 ```php
 use App\Models\Project;

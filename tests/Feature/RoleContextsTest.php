@@ -75,24 +75,38 @@ it('rejects assignments for another context type before mutating a set', functio
         ->and($actor->hasRole($editor, context: $actor))->toBeFalse();
 });
 
-it('allows changing the context type only after removing assignments and restrictions that use the role', function () {
+it('keeps an unassigned role’s initial context type and saves none of a rejected update', function (?string $initial, ?string $changed) {
+    $role = Role::findOrCreate('editor', $initial);
+    $role->fill(['name' => 'renamed', 'context_type' => $changed]);
+    expect(fn () => $role->saveQuietly())->toThrow(InvalidArgumentException::class, 'context type');
+    expect($role->refresh()->context_type)->toBe($initial)
+        ->and($role->name)->toBe('editor');
+})->with([[null, Project::class], [Project::class, null], [Project::class, User::class]]);
+
+it('checks the final role attributes after updating observers run', function () {
+    $role = Role::findOrCreate('editor', Project::class);
     $actor = User::create(['name' => 'A', 'email' => 'a@example.test']);
     $project = projectContext(1);
-    $role = Role::findOrCreate('editor', Project::class);
     $actor->assignRole($role, context: $project);
-    expect(fn () => $role->update(['context_type' => User::class]))
-        ->toThrow(InvalidArgumentException::class, 'assignments');
-    expect($role->refresh()->context_type)->toBe(Project::class);
-    $actor->removeRole($role, context: $project);
-    $role->update(['context_type' => User::class]);
-    $actor->assignRole($role, context: $actor);
-    expect($actor->hasRole($role, context: $actor))->toBeTrue();
+    Role::updating(function (Role $updating) {
+        $updating->context_type = User::class;
+    });
 
-    $assigned = Role::findOrCreate('viewer', Project::class);
-    $actor->assignRole($assigned, context: $project, onlyForRole: $role);
-    $actor->removeRole($role, context: $actor);
-    expect(fn () => $role->update(['context_type' => null]))
-        ->toThrow(InvalidArgumentException::class, 'assignments');
+    expect(fn () => $role->update(['name' => 'renamed']))->toThrow(InvalidArgumentException::class, 'context type');
+    expect($role->refresh()->context_type)->toBe(Project::class)
+        ->and($role->name)->toBe('editor')
+        ->and($actor->hasRole($role, context: $project))->toBeTrue();
+});
+
+it('allows saving an unchanged context type even when it was omitted from the selected columns', function () {
+    $role = Role::findOrCreate('editor', Project::class);
+    $partial = Role::select('id', 'name')->findOrFail($role->getKey());
+    expect($partial->update(['context_type' => Project::class, 'name' => 'renamed']))->toBeTrue()
+        ->and($role->refresh()->name)->toBe('renamed')
+        ->and($role->context_type)->toBe(Project::class);
+
+    $partial = Role::select('id', 'name')->findOrFail($role->getKey());
+    expect(fn () => $partial->update(['context_type' => null]))->toThrow(InvalidArgumentException::class, 'context type');
 });
 
 it('distinguishes morph aliases and context keys by their exact spelling', function () {

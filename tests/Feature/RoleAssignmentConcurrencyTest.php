@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Illuminate\Database\DeadlockException;
-use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use KirchDev\Pbac\Models\Role;
@@ -89,66 +88,3 @@ it('applies the whole assignment change or retries the outer transaction on an o
     expect($team->roles()->pluck('only_for_role_id')->all())->toBe([($replace ? $auditor : $lead)->getKey()])
         ->and(Project::where('name', 'Other outer work')->count())->toBe(1);
 })->with(['sync' => true, 'assign' => false]);
-
-it('prevents a competing assignment while a role changes its context type', function (bool $restricted) {
-    $driver = DB::getDriverName();
-    if (! in_array($driver, ['pgsql', 'mysql', 'mariadb'], true)) {
-        $this->markTestSkipped('Requires two row-locking database sessions.');
-    }
-    $team = Team::create(['name' => 'Team']);
-    $project = Project::create(['name' => 'Project']);
-    $viewer = Role::findOrCreate('viewer', Project::class);
-    $lead = Role::findOrCreate('lead', Team::class);
-    $changing = $restricted ? $lead : $viewer;
-    config(['database.connections.competitor' => array_diff_key(DB::connection()->getConfig(), ['name' => true])]);
-    $other = Team::on('competitor')->findOrFail($team->getKey());
-    $other->getConnection()->statement($driver === 'pgsql' ? "SET lock_timeout = '100ms'" : 'SET innodb_lock_wait_timeout = 1');
-    $blocked = false;
-    Role::updating(function () use ($other, $viewer, $lead, $project, $restricted, $driver, &$blocked) {
-        try {
-            if ($restricted) {
-                $other->syncRoles([['role' => $viewer, 'onlyForRole' => $lead]], context: $project);
-            } else {
-                $other->assignRole($viewer, context: $project);
-            }
-        } catch (QueryException $e) {
-            expect($driver === 'pgsql' ? $e->getCode() : $e->errorInfo[1])->toBe($driver === 'pgsql' ? '55P03' : 1205);
-            $blocked = true;
-        }
-    });
-    $changing->update(['context_type' => null]);
-    expect($blocked)->toBeTrue();
-    $team->assignRole($changing, global: true);
-    expect($team->roles()->count())->toBe(1);
-})->with([false, true]);
-
-it('sees newly committed references before changing a role type in an older read snapshot', function (bool $restricted) {
-    if (! in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) {
-        $this->markTestSkipped('Exercises InnoDB repeatable-read snapshots.');
-    }
-    $team = Team::create(['name' => 'Team']);
-    $project = Project::create(['name' => 'Project']);
-    $viewer = Role::findOrCreate('viewer', Project::class);
-    $lead = Role::findOrCreate('lead', Team::class);
-    config(['database.connections.competitor' => array_diff_key(DB::connection()->getConfig(), ['name' => true])]);
-    $other = DB::connection('competitor');
-    $other->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-    $roleKey = ($restricted ? $lead : $viewer)->getKey();
-    try {
-        $other->transaction(function () use ($other, $team, $project, $viewer, $lead, $restricted, $roleKey) {
-            expect($other->table('model_has_roles')->count())->toBe(0);
-            $role = Role::on('competitor')->findOrFail($roleKey);
-            $team->assignRole($viewer, context: $project, onlyForRole: $restricted ? $lead : null);
-            $role->update(['context_type' => null]);
-            $this->fail('The stale snapshot allowed a referenced role to change type.');
-        });
-    } catch (InvalidArgumentException $e) {
-        expect($e->getMessage())->toContain('Remove the role');
-    } catch (DeadlockException $e) {
-        // MariaDB can reject the entire stale snapshot instead of returning a newer row from its locking read.
-        expect($other)->toBeInstanceOf(MySqlConnection::class)
-            ->and($other->isMaria())->toBeTrue()
-            ->and($e->getPrevious()->errorInfo[1])->toBe(1020);
-    }
-    expect(fn () => Role::findOrFail($roleKey)->update(['context_type' => null]))->toThrow(InvalidArgumentException::class, 'Remove the role');
-})->with([false, true]);
