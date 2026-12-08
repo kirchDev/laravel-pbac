@@ -380,3 +380,16 @@ it('matches a global team membership to an existing team definition only for ide
     $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
     expect(DB::table('pbac_model_has_roles')->where('model_id', 99)->pluck('role_id', 'context_id')->all())->toBe([7 => 6]);
 });
+
+it('imports an unrestricted assignment alongside a restricted one for the same role', function () {
+    seedSpatieFixture();
+    $options = ['--commit' => true, '--with-teams' => true, '--team-model' => Project::class];
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    $assignments = DB::table('pbac_model_has_roles')->where('role_id', 2)->where('context_id', '1');
+    $limiter = DB::table('pbac_roles')->insertGetId(['name' => 'lead', 'context_type' => 'App\\Models\\User']);
+    $assignments->update(['only_for_role_id' => $limiter]);
+
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    expect((clone $assignments)->whereNull('only_for_role_id')->count())->toBe(1)
+        ->and((clone $assignments)->where('only_for_role_id', $limiter)->count())->toBe(1);
+});

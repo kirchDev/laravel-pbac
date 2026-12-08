@@ -472,6 +472,7 @@ final class SpatieMigrationService
                     throw new RuntimeException("Role [{$row->role_id}] and assignment have different team scopes.");
                 }
                 $this->connection->table($this->options->targetTables['model_has_roles'])->updateOrInsert([
+                    'only_for_role_id' => null,
                     $this->options->targetColumns['role_pivot'] => $roleId,
                     'model_type' => $row->model_type,
                     'context_type' => $team === null ? null : $this->teamType,
@@ -541,7 +542,7 @@ final class SpatieMigrationService
             $model = $this->options->targetColumns['model_morph'];
             $members = $this->connection->table($this->options->targetTables['model_has_roles'])
                 ->where($this->options->targetColumns['role_pivot'], $id);
-            $owner = ['model_type' => $principal->model_type, $model => $principal->model_id, 'context_type' => $type, 'context_id' => $team];
+            $owner = ['model_type' => $principal->model_type, $model => $principal->model_id, 'context_type' => $type, 'context_id' => $team, 'only_for_role_id' => null];
             if ($members->count() !== 1 || ! $members->where($owner)->exists()) {
                 $conflicts[] = $name;
 
@@ -592,6 +593,7 @@ final class SpatieMigrationService
                 ]);
 
                 $this->connection->table($this->options->targetTables['model_has_roles'])->updateOrInsert([
+                    'only_for_role_id' => null,
                     $rolePivot => $roleId,
                     'model_type' => $row->model_type,
                     $modelMorph => $row->model_id,

@@ -111,6 +111,30 @@ Global roles contribute in every context. Use `global: true` to assign, remove o
 
 A target model can implement `KirchDev\Pbac\Contracts\HasPbacContext` and return its owning model from `pbacContext(): ?Model`. When its owner differs from the active context, only global roles count. Models without this contract accept grants from the active context.
 
+### Roles inherited through membership
+
+Any role a user holds directly in a team makes them a member. A team using `HasRoles` can hold roles in another context and pass them to its members.
+
+```php
+$lead = $roles::findOrCreate('lead', Team::class);
+$viewer = $roles::findOrCreate('viewer', Project::class)->givePermissionTo('projects.view');
+$editor = $roles::findOrCreate('editor', Project::class)->givePermissionTo('projects.edit');
+
+$user->assignRole($lead, context: $team);
+$team->assignRole($viewer, context: $project);
+$team->assignRole($editor, context: $project, onlyForRole: $lead);
+
+Pbac::inContext($project, fn () => $user->can('projects.edit'));
+```
+
+All direct members inherit `viewer`. Only direct leads inherit this `editor` assignment. Inheritance stops after one level and applies only to roles held in a context. The decision trace records the granting role and its holder.
+
+A role can have several assignments in one context. Pass `onlyForRole` to remove one restriction. Omitting it from `removeRole()` removes every assignment of that role in the selected context. To replace the complete set, pass plain roles and restricted entries to `syncRoles()`:
+
+```php
+$team->syncRoles([$viewer, ['role' => $editor, 'onlyForRole' => $lead]], context: $project);
+```
+
 ## 🧰 Console commands
 
 Bootstrapping the first administrator is a data operation, not a migration. Two always-registered commands cover it:

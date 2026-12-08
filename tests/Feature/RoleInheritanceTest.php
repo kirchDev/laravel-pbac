@@ -1,0 +1,161 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\Schema;
+use KirchDev\Pbac\Facades\Pbac;
+use KirchDev\Pbac\Models\Role;
+use KirchDev\Pbac\Tests\Fixtures\Project;
+use KirchDev\Pbac\Tests\Fixtures\Team;
+use KirchDev\Pbac\Tests\Fixtures\User;
+
+it('grants team members the roles held by their team in the active project', function () {
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $team = Team::create(['name' => 'Team A']);
+    $project = projectContext(1);
+    $member = Role::findOrCreate('member', Team::class)->givePermissionTo('teams.read');
+    $viewer = Role::findOrCreate('viewer', Project::class)->givePermissionTo('projects.read');
+
+    $actor->assignRole($member, context: $team);
+    $team->assignRole($viewer, context: $project);
+    Pbac::setContext($project);
+
+    expect($actor->can('projects.read'))->toBeTrue()
+        ->and($actor->hasRole($viewer))->toBeTrue()
+        ->and($actor->permissionNames())->toBe(['projects.read'])
+        ->and($actor->can('teams.read'))->toBeFalse();
+    Pbac::setContext(projectContext(2));
+    expect($actor->can('projects.read'))->toBeFalse();
+});
+
+it('keeps independent restrictions and clears cached access when either assignment disappears', function () {
+    Schema::enableForeignKeyConstraints();
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $team = Team::create(['name' => 'Team A']);
+    $project = projectContext(1);
+    $lead = Role::findOrCreate('lead', Team::class);
+    $auditor = Role::findOrCreate('auditor', Team::class);
+    $member = Role::findOrCreate('member', Team::class);
+    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
+
+    $actor->assignRole($member, context: $team);
+    $team->assignRole($editor, context: $project, onlyForRole: $lead);
+    $team->assignRole($editor, context: $project, onlyForRole: $auditor);
+    $team->assignRole($editor, context: $project, onlyForRole: $lead);
+    Pbac::setContext($project);
+    expect($team->roles()->count())->toBe(2)
+        ->and($actor->can('edit'))->toBeFalse();
+    $actor->assignRole($lead, context: $team);
+    expect($actor->can('edit'))->toBeTrue();
+    $actor->removeRole($lead, context: $team);
+    expect($actor->can('edit'))->toBeFalse();
+    $actor->assignRole($auditor, context: $team);
+    expect($actor->can('edit'))->toBeTrue();
+
+    $team->removeRole($editor, onlyForRole: $lead);
+    expect($actor->can('edit'))->toBeTrue();
+    $team->assignRole($editor);
+    expect($team->roles()->count())->toBe(2);
+    $auditor->delete();
+    expect($team->roles()->count())->toBe(1)
+        ->and($actor->can('edit'))->toBeTrue();
+    $team->assignRole($editor, onlyForRole: $lead);
+    $team->removeRole($editor);
+    expect($team->roles()->count())->toBe(0)
+        ->and($actor->can('edit'))->toBeFalse();
+});
+
+it('syncs the whole context including restricted assignments and leaves other contexts alone', function () {
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $team = Team::create(['name' => 'Team A']);
+    $first = projectContext(1);
+    $second = projectContext(2);
+    $member = Role::findOrCreate('member', Team::class);
+    $lead = Role::findOrCreate('lead', Team::class);
+    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
+    $viewer = Role::findOrCreate('viewer', Project::class)->givePermissionTo('view');
+    $team->assignRole($editor, context: $first, onlyForRole: $lead);
+    $team->assignRole($editor, context: $second, onlyForRole: $member);
+    $actor->assignRole($member, context: $team);
+
+    Pbac::setContext($first);
+    expect($actor->can('edit'))->toBeFalse();
+    $team->syncRoles([$editor, ['role' => $viewer, 'onlyForRole' => $lead]]);
+    expect($actor->can('edit'))->toBeTrue()
+        ->and($actor->can('view'))->toBeFalse()
+        ->and($team->roles()->count())->toBe(3);
+    $actor->assignRole($lead, context: $team);
+    expect($actor->can('view'))->toBeTrue();
+    $team->syncRoles([]);
+    expect($actor->can('edit'))->toBeFalse()
+        ->and($actor->can('view'))->toBeFalse();
+    Pbac::setContext($second);
+    expect($actor->can('edit'))->toBeTrue();
+});
+
+it('records the granting role and its holder in a team member’s decision trace', function () {
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $team = Team::create(['name' => 'Team A']);
+    $project = projectContext(1);
+    $member = Role::findOrCreate('member', Team::class);
+    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
+    $actor->assignRole($member, context: $team);
+    $team->assignRole($editor, context: $project);
+    Pbac::setContext($project);
+
+    expect($actor->can('edit'))->toBeTrue();
+    $entry = collect(Pbac::lastDecision()->trace()->all())->firstWhere('step', 'role_permission_grant');
+
+    expect($entry['context'] ?? [])->toMatchArray([
+        'role' => 'editor',
+        'role_id' => $editor->getKey(),
+        'holder_type' => $team->getMorphClass(),
+        'holder_id' => $team->getKey(),
+    ]);
+});
+
+it('stops at direct team membership in cycles and never inherits global roles', function () {
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $team = Team::create(['name' => 'A']);
+    $parent = Team::create(['name' => 'B']);
+    $project = projectContext(1);
+    $member = Role::findOrCreate('member', Team::class);
+    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
+    $support = Role::findOrCreate('support')->givePermissionTo('assist');
+    $actor->assignRole($member, context: $team);
+    $team->assignRole($member, context: $parent)->assignRole($support, global: true);
+    $parent->assignRole($member, context: $team)->assignRole($editor, context: $project);
+    Pbac::setContext($project);
+
+    expect($team->hasRole($editor))->toBeTrue()
+        ->and($actor->can('edit'))->toBeFalse()
+        ->and($actor->can('assist'))->toBeFalse()
+        ->and($actor->hasRole($support, global: true))->toBeFalse();
+});
+
+it('invalidates a cached grant when its assignment is detached through the relation', function () {
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $team = Team::create(['name' => 'Team A']);
+    $project = projectContext(1);
+    $member = Role::findOrCreate('member', Team::class);
+    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
+    $actor->assignRole($member, context: $team);
+    $team->assignRole($editor, context: $project);
+    Pbac::setContext($project);
+    expect($actor->can('edit'))->toBeTrue();
+
+    $team->roles()->detach($editor);
+    expect($actor->can('edit'))->toBeFalse();
+});
+
+it('retains the compact context key across a migration round trip', function () {
+    $migration = require __DIR__.'/../../database/migrations/0001_01_01_000006_add_role_inheritance.php';
+    $columns = ['role_id', 'model_type', 'model_id', 'context_id'];
+    $table = config('pbac.table_names.model_has_roles');
+    expect(Schema::hasIndex($table, [...$columns, 'only_for_role_id'], 'unique'))->toBeTrue();
+
+    $migration->down();
+    expect(Schema::hasIndex($table, $columns, 'unique'))->toBeTrue();
+    $migration->up();
+    expect(Schema::hasIndex($table, [...$columns, 'only_for_role_id'], 'unique'))->toBeTrue();
+});
