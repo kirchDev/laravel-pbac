@@ -178,21 +178,4 @@ return [
         ],
     ],
 
-    /*
-    |--------------------------------------------------------------------------
-    | Cache
-    |--------------------------------------------------------------------------
-    |
-    | Request-scoped decision caching keeps repeated authorization checks cheap
-    | without leaking decisions across users or long-running workers. Persistent
-    | cache keys are reserved for role and permission lookups.
-    |
-    */
-
-    'cache' => [
-        'decision_store' => 'request',
-        'key' => 'pbac.cache',
-        'store' => 'default',
-    ],
-
 ];
