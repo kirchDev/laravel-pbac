@@ -44,13 +44,24 @@ final class PbacManager implements Resettable
     public function setContext(Model|array|null $context): void
     {
         $contexts = [];
+        $duplicateIds = [];
         foreach (is_array($context) ? $context : ($context === null ? [] : [$context]) as $model) {
             if (! $model instanceof Model) {
                 throw new InvalidArgumentException('Expected models as PBAC contexts.');
             }
-            $contexts[ModelIdentifier::fromContext($model)->key()] ??= $model;
+
+            $identifier = ModelIdentifier::fromContext($model);
+            $key = $identifier->key();
+            if (isset($contexts[$key]) && $contexts[$key] !== $model) {
+                $duplicateIds[$key] = $identifier->id;
+            }
+            $contexts[$key] ??= $model;
         }
         ksort($contexts, SORT_STRING);
+
+        foreach ($duplicateIds as $key => $id) {
+            $contexts[$key] = $contexts[$key]->newModelQuery()->useWritePdo()->findOrFail($id);
+        }
 
         $this->contexts = array_values($contexts);
         $this->decisionCache->reset();
