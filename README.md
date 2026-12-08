@@ -112,6 +112,10 @@ Pbac::setContext(null);
 
 An authorization check can use a role from any active context. Global roles count in every check. Pass a model, a list of models, or `null` to `inContext()` or `setContext()`. `Pbac::currentContexts()` returns the active models in a consistent order with duplicates removed. Entering and leaving `inContext()` resets the decision cache and restores the previous set even when a callback throws.
 
+Pass each context once. Copies of the same context count as one when their current raw attribute keys, values and types match, regardless of key order. The comparison includes unsaved edits and treats a missing column from a partial select as a difference. PBAC uses the supplied attributes without reloading the model and ignores loaded relations when comparing copies. Policies and conditions should load any relations they need explicitly, regardless of which relations are already loaded.
+
+If copies differ, `setContext()` and `inContext()` throw an `InvalidArgumentException` and leave the previous contexts active. The `inContext()` callback runs only after the new contexts pass validation.
+
 Role assignment, removal, syncing and `hasRole()` use one scope. When multiple contexts are active, pass `context: $project` to select a scope explicitly or `global: true` to select global roles. Omitting both in that case makes a mutation throw and `hasRole()` return false.
 
 A target model can implement `KirchDev\Pbac\Contracts\HasPbacContext` and return its owning models from `pbacContext(): Model|array|null`. Only roles in the intersection of the active and record contexts can grant scoped access. Returning `null` or an empty list leaves global grants available. Models without the interface accept grants from any active context.

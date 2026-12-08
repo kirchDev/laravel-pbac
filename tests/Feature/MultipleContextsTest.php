@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\ModelNotFoundException;
 use KirchDev\Pbac\Contracts\PermissionCondition;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Permission;
@@ -88,21 +87,23 @@ it('checks active-only and record-only policy denials before granting access', f
     });
 });
 
-it('denies access from distinct copies of a context in either order', function () {
+it('preserves a policy denial with identical context copies', function (string $storedName) {
     config(['pbac.policies' => ['deny' => ExampleAccessPolicy::class]]);
     $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
-    $team = Team::create(['name' => 'Open']);
-    $stale = Team::findOrFail($team->getKey());
-    $team->update(['name' => 'Closed']);
+    $team = Team::create(['name' => $storedName])->refresh();
+    $copy = Team::findOrFail($team->getKey());
+    $third = Team::findOrFail($team->getKey());
+    $team->name = $copy->name = $third->name = 'Closed';
     $user->assignRole(Role::findOrCreate('reader')->givePermissionTo('read'), global: true);
     app()->instance(ExampleAccessPolicy::class, new ExampleAccessPolicy(
-        fn ($actor, $ability, $contexts) => $contexts[0]->name === 'Closed' ? false : null,
+        fn ($actor, $ability, $contexts) => count($contexts) === 1 && $contexts[0]->name === 'Closed' ? false : null,
     ));
     Pbac::policies()->save('deny', 'all', true, context: $team);
 
-    expect(Pbac::inContext([$team, $stale], fn () => $user->can('read')))->toBeFalse()
-        ->and(Pbac::inContext([$stale, $team], fn () => $user->can('read')))->toBeFalse();
-});
+    foreach ([$team, [$team, $copy], [$copy, $team], [$team, $copy, $third], [$third, $copy, $team]] as $contexts) {
+        expect(Pbac::inContext($contexts, fn () => $user->can('read')))->toBeFalse();
+    }
+})->with(['stored attributes' => ['Closed'], 'unsaved changes' => ['Open']]);
 
 it('allows a scoped policy only from the intersection and passes the whole active list', function () {
     config(['pbac.policies' => ['allow' => ExampleAccessPolicy::class]]);
@@ -157,31 +158,34 @@ it('passes all active contexts to conditions even when only one can grant access
         ->and(Pbac::inContext([$workspace, $team, $workspace], fn () => $user->can('edit', $target)))->toBeTrue();
 });
 
-it('uses the stored context for permission conditions in either duplicate order', function () {
+it('preserves a permission condition with identical context copies', function (string $storedName) {
     $user = User::create(['name' => 'Editor', 'email' => 'editor@example.test']);
-    $team = Team::create(['name' => 'Read only']);
-    $stale = Team::findOrFail($team->getKey());
-    $team->update(['name' => 'Editing enabled']);
+    $team = Team::create(['name' => $storedName])->refresh();
+    $copy = Team::findOrFail($team->getKey());
+    $third = Team::findOrFail($team->getKey());
+    $team->name = $copy->name = $third->name = 'Editing enabled';
     $target = Project::create(['name' => 'Document']);
     $condition = new class implements PermissionCondition
     {
         public function allows(Model $user, Model $permission, array $contexts, Model $record): bool
         {
-            return $contexts[0]->name === 'Editing enabled';
+            return count($contexts) === 1 && $contexts[0]->name === 'Editing enabled';
         }
     };
     config(['pbac.conditions' => ['team-allows-editing' => $condition::class]]);
     $user->assignRole(Role::findOrCreate('editor', $team)->givePermissionTo('edit', when: 'team-allows-editing'), context: $team);
 
-    expect(Pbac::inContext([$team, $stale], fn () => $user->can('edit', $target)))->toBeTrue()
-        ->and(Pbac::inContext([$stale, $team], fn () => $user->can('edit', $target)))->toBeTrue();
-});
+    foreach ([$team, [$team, $copy], [$copy, $team], [$team, $copy, $third], [$third, $copy, $team]] as $contexts) {
+        expect(Pbac::inContext($contexts, fn () => $user->can('edit', $target)))->toBeTrue();
+    }
+})->with(['stored attributes' => ['Editing enabled'], 'unsaved changes' => ['Read only']]);
 
-it('only reloads a context when distinct instances share its identity', function () {
-    $team = Team::create(['name' => 'Team']);
+it('deduplicates equivalent raw context attributes without querying or comparing loaded relations', function () {
+    $team = Team::create(['name' => 'Team'])->refresh();
     $other = Team::create(['name' => 'Other team']);
     $copy = Team::findOrFail($team->getKey());
-    $anotherCopy = Team::findOrFail($team->getKey());
+    $copy->setRawAttributes(array_reverse($copy->getAttributes(), preserve_keys: true));
+    $copy->setRelation('parent', $other);
     $connection = $team->getConnection();
     $connection->enableQueryLog();
 
@@ -191,28 +195,45 @@ it('only reloads a context when distinct instances share its identity', function
                 ->and($connection->getQueryLog())->toBeEmpty();
         });
 
-        Pbac::inContext([$team, $copy, $anotherCopy, $other], function () use ($connection): void {
-            expect(Pbac::currentContexts())->toHaveCount(2)
-                ->and($connection->getQueryLog())->toHaveCount(1);
-        });
+        foreach ([[$team, $copy, $other], [$copy, $team, $other]] as $contexts) {
+            Pbac::inContext($contexts, function () use ($connection): void {
+                expect(Pbac::currentContexts())->toHaveCount(2)
+                    ->and($connection->getQueryLog())->toBeEmpty();
+            });
+        }
     } finally {
         $connection->disableQueryLog();
         $connection->flushQueryLog();
     }
 });
 
-it('fails before entering a scope if a duplicate context cannot be loaded', function () {
-    $team = Team::create(['name' => 'Deleted team']);
-    $stale = Team::findOrFail($team->getKey());
-    Team::query()->whereKey($team->getKey())->delete();
+it('rejects differing context copies before changing authorization scope', function (string $difference) {
     $outer = Team::create(['name' => 'Outer team']);
+    $team = Team::create(['name' => '1'])->refresh();
+    $copy = match ($difference) {
+        'unsaved edit' => (clone $team)->forceFill(['name' => 'Edited team']),
+        'missing projected column' => Team::query()->select('id')->findOrFail($team->getKey()),
+        'different raw type' => (clone $team)->forceFill(['name' => 1]),
+    };
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $user->assignRole(Role::findOrCreate('reader', $outer)->givePermissionTo('read'), context: $outer);
 
-    Pbac::inContext($outer, function () use ($team, $stale, $outer): void {
-        expect(fn () => Pbac::inContext([$team, $stale], fn () => throw new LogicException('Entered missing scope')))
-            ->toThrow(ModelNotFoundException::class, Team::class);
-        expect(Pbac::currentContexts())->toBe([$outer]);
+    Pbac::inContext($outer, function () use ($team, $copy, $outer, $user): void {
+        expect($user->can('read'))->toBeTrue();
+
+        foreach ([[$team, $copy], [$copy, $team]] as $contexts) {
+            expect(fn () => Pbac::setContext($contexts))
+                ->toThrow(InvalidArgumentException::class, 'different raw attributes');
+            expect(Pbac::currentContexts())->toBe([$outer])
+                ->and($user->can('read'))->toBeTrue();
+
+            expect(fn () => Pbac::inContext($contexts, fn () => throw new LogicException('Entered conflicting scope')))
+                ->toThrow(InvalidArgumentException::class, 'different raw attributes');
+            expect(Pbac::currentContexts())->toBe([$outer])
+                ->and($user->can('read'))->toBeTrue();
+        }
     });
-});
+})->with(['unsaved edit', 'missing projected column', 'different raw type']);
 
 it('requires a named scope for role changes and lookups with multiple active contexts', function () {
     $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
