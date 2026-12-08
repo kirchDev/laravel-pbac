@@ -5,12 +5,41 @@ declare(strict_types=1);
 namespace KirchDev\Pbac\Models;
 
 use Illuminate\Database\Eloquent\Relations\Pivot;
+use Illuminate\Support\Arr;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PermissionConditions;
 
 class RolePermission extends Pivot
 {
+    /** @param array<string, mixed> $attributes */
+    public function fillGrantAttributes(array $attributes): static
+    {
+        $restrictions = ['condition', 'target_type', config('pbac.column_names.target_morph_key', 'target_id')];
+
+        return $this->fill(Arr::except($attributes, $restrictions))->forceFill(Arr::only($attributes, $restrictions));
+    }
+
+    protected function setKeysForSelectQuery($query)
+    {
+        parent::setKeysForSelectQuery($query);
+
+        return $query->where($this->originalTarget());
+    }
+
+    protected function getDeleteQuery()
+    {
+        return parent::getDeleteQuery()->where($this->originalTarget());
+    }
+
+    /** @return array<string, mixed> */
+    private function originalTarget(): array
+    {
+        $key = config('pbac.column_names.target_morph_key', 'target_id');
+
+        return ['target_type' => $this->getRawOriginal('target_type'), $key => $this->getRawOriginal($key)];
+    }
+
     protected static function booted(): void
     {
         $invalidate = static function (): void {
@@ -24,18 +53,17 @@ class RolePermission extends Pivot
     {
         $condition = $this->getAttribute('condition');
         PermissionConditions::assertRegistered($condition);
-        if ($this->exists) {
-            if ($this->isDirty('condition')) {
-                throw new InvalidArgumentException('Revoke the existing grant before changing its condition.');
-            }
-
+        $targetKey = config('pbac.column_names.target_morph_key', 'target_id');
+        if ($this->exists && $this->isDirty('condition')) {
+            throw new InvalidArgumentException('Revoke the existing grant before changing its condition.');
+        }
+        if ($this->exists && ! $this->isDirty(['target_type', $targetKey])) {
             return parent::save($options);
         }
 
-        return $this->getConnection()->transaction(function () use ($condition, $options): bool {
+        return $this->getConnection()->transaction(function () use ($condition, $options, $targetKey): bool {
             $roleKey = config('pbac.column_names.role_pivot_key') ?: 'role_id';
             $permissionKey = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
-            $targetKey = config('pbac.column_names.target_morph_key', 'target_id');
             $roleId = $this->getAttribute($roleKey);
 
             // Nullable target keys cannot serialize concurrent inserts of a broad grant.
@@ -50,8 +78,12 @@ class RolePermission extends Pivot
                 throw new InvalidArgumentException('Revoke the existing grant before changing its condition.');
             }
             if ($grants->isNotEmpty()) {
-                $this->exists = true;
-                $this->syncOriginal();
+                if ($this->exists) {
+                    $this->discardChanges();
+                } else {
+                    $this->exists = true;
+                    $this->syncOriginal();
+                }
 
                 return true;
             }
