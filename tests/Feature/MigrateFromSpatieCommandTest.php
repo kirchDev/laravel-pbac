@@ -403,3 +403,54 @@ it('refuses to regrant an unconditional Spatie permission over an existing condi
     $this->artisan('pbac:migrate-from-spatie', $options)->assertFailed();
     expect(DB::table('pbac_role_has_permissions')->where('role_id', 2)->value('condition'))->toBe('owns-record');
 });
+
+it('reports all conflicting existing grants on ordinary team and global definitions before importing', function () {
+    seedSpatieFixture();
+    DB::table('pbac_roles')->insert([
+        ['id' => 1, 'name' => 'admin', 'context_type' => null],
+        ['id' => 2, 'name' => 'editor', 'context_type' => Project::class],
+    ]);
+    $extra = DB::table('pbac_permissions')->insertGetId(['name' => 'extra']);
+    DB::table('pbac_role_has_permissions')->insert([
+        ['role_id' => 1, 'permission_id' => $extra, 'target_type' => null, 'target_id' => null],
+        ['role_id' => 2, 'permission_id' => $extra, 'target_type' => 'record', 'target_id' => 4],
+    ]);
+    $options = ['--commit' => true, '--with-teams' => true, '--team-model' => Project::class];
+    expect(Artisan::call('pbac:migrate-from-spatie', $options))->toBe(1)
+        ->and(Artisan::output())->toContain('admin', 'editor')
+        ->and(DB::table('pbac_permissions')->count())->toBe(1)
+        ->and(DB::table('pbac_model_has_roles')->count())->toBe(0);
+});
+
+it('treats numeric-looking permission names as distinct when comparing merged grant sets', function () {
+    seedSpatieFixture();
+    DB::table('permissions')->where('id', 1)->update(['name' => '1']);
+    DB::table('permissions')->where('id', 2)->update(['name' => '01']);
+    DB::table('role_has_permissions')->insert(['role_id' => 3, 'permission_id' => 2]);
+    $options = ['--commit' => true, '--with-teams' => true, '--team-model' => Project::class];
+    $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('editor')->assertFailed();
+    expect(DB::table('pbac_roles')->count())->toBe(0);
+});
+
+it('preserves the exact source morph type when checking synthetic role ownership', function () {
+    seedSpatieFixture();
+    DB::table('model_has_permissions')->insert([
+        'permission_id' => 1, 'team_id' => 1, 'model_type' => 'app\\models\\user', 'model_id' => 30,
+    ]);
+    $options = ['--commit' => true, '--with-teams' => true, '--team-model' => Project::class, '--collapse-direct-permissions' => true];
+    $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('user:30:team:1')->assertFailed();
+    expect(DB::table('pbac_roles')->count())->toBe(0);
+});
+
+it('checks existing grants in a flat import while preserving the combined grants of matching source names', function () {
+    seedSpatieFixture();
+    DB::table('role_has_permissions')->insert(['role_id' => 3, 'permission_id' => 2]);
+    $options = ['--commit' => true];
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+
+    $role = DB::table('pbac_roles')->where('name', 'editor')->value('id');
+    $extra = DB::table('pbac_permissions')->where('name', 'billing.view')->value('id');
+    DB::table('pbac_role_has_permissions')->insert(['role_id' => $role, 'permission_id' => $extra]);
+    $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('editor')->assertFailed();
+});

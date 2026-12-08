@@ -91,7 +91,7 @@ Gate::inspect('posts.update');  // ✅ Response with trace (if enabled)
 
 ## 🏢 Multi-tenant authorization
 
-A role belongs to one context type or is global. The assignment identifies the individual context model. The same role definition serves every project.
+A role belongs to one context type or is global. The assignment identifies the individual context model. The same role definition serves every project. Remove assignments that use the role, including membership restrictions, before changing its context type.
 
 ```php
 use App\Models\Project;
@@ -310,6 +310,8 @@ and multi-tenancy differences and the built-in import command:
 3. Run `php artisan migrate`. The migration compares the permission IDs and target bindings for every same-name group of organisation roles. It lists all conflicting names before changing schema or data. Reconcile conflicting role definitions, then rerun the migration.
 4. Same-name organisation roles with identical grants merge under the **lowest existing ID**. Each assignment retains its organisation as its context. Global roles retain their IDs and permissions. If IDs 4 and 5 were organisation copies of `editor` and 9 was global, 4 and 9 survive. Update any role IDs stored by your application outside the package tables.
 5. Replace organisation resolver calls with `Pbac::setContext($model)` or `Pbac::inContext($model, $callback)`, update CLI invocations to use the context options above, and remove the old organisation configuration. Restoring merged roles and their identifiers requires the pre-upgrade backup.
+
+On MySQL and MariaDB, the identity migration makes morph aliases, string keys and condition names case-sensitive. Role names retain their column collation. If your application has foreign keys into PBAC’s string role or permission IDs, coordinate their conversion with the published migration. Package-owned references are converted together.
 
 <details>
 <summary>Migrations are publish-only (breaking)</summary>

@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -112,14 +113,9 @@ final class SpatieMigrationService
                     $table = $this->connection->getQueryGrammar()->wrapTable($this->options->targetTables['roles']);
                     $this->connection->statement("LOCK TABLE {$table} IN SHARE ROW EXCLUSIVE MODE");
                 }
-                $conflicts = [];
                 $collapse = $this->shouldCollapseDirectPermissions();
-                if ($this->options->withTeams || $collapse) {
-                    $this->sourceNameExpression = $this->collatedSourceName();
-                }
-                if ($this->options->withTeams) {
-                    $conflicts = $this->planTeamImport();
-                }
+                $this->sourceNameExpression = $this->collatedSourceName();
+                $conflicts = $this->planRoleImport();
                 if ($collapse) {
                     $conflicts = [...$conflicts, ...$this->directRoleConflicts()];
                 }
@@ -213,38 +209,52 @@ final class SpatieMigrationService
     }
 
     /** @return list<string> */
-    private function planTeamImport(): array
+    private function planRoleImport(): array
     {
-        $model = $this->options->teamModel ?? '';
-        $class = Relation::getMorphedModel($model) ?? $model;
-        if (! is_subclass_of($class, Model::class)) {
-            throw new RuntimeException('Pass --team-model with the model class or morph alias of the team.');
+        $teamAssignments = collect();
+        if ($this->options->withTeams) {
+            $model = $this->options->teamModel ?? '';
+            $class = Relation::getMorphedModel($model) ?? $model;
+            if (! is_subclass_of($class, Model::class)) {
+                throw new RuntimeException('Pass --team-model with the model class or morph alias of the team.');
+            }
+            $this->teamType = (new $class)->getMorphClass();
+            $teamAssignments = $this->connection->table($this->options->sourceTables['model_has_roles'])
+                ->whereNotNull($this->options->teamColumn)->distinct()->pluck('role_id')->flip();
         }
-        $this->teamType = (new $class)->getMorphClass();
 
         $source = $this->connection->table($this->options->sourceTables['roles']);
         $this->applyGuardFilter($source);
         $names = (clone $source)->selectRaw($this->sourceNameExpression.' AS import_name')
             ->distinct()->pluck('import_name');
-        $teamAssignments = $this->connection->table($this->options->sourceTables['model_has_roles'])
-            ->whereNotNull($this->options->teamColumn)->distinct()->pluck('role_id')->flip();
         $this->teamCopies = [];
         $this->teamCopyIds = [];
         $conflicts = [];
         foreach ($names as $spelling) {
             $definitions = (clone $source)->where($this->connection->raw($this->sourceNameExpression), $spelling)
-                ->orderBy('id')->get()->groupBy(fn ($row) => $this->teamId($row) === null ? 'global' : 'typed');
+                ->orderBy('id')->get();
+            if (! $this->options->withTeams) {
+                $destination = $this->connection->table($this->options->targetTables['roles'])->where('name', $spelling)->whereNull('context_type')->value('id');
+                if ($destination !== null && ! $this->matchesSourceGrants($destination, $definitions->flatMap(fn ($row) => $this->sourceGrantIds($row->id))->all())) {
+                    $conflicts[] = $spelling;
+                }
+
+                continue;
+            }
+
+            $definitions = $definitions->groupBy(fn ($row) => $this->teamId($row) === null ? 'global' : 'typed');
             foreach ($definitions as $copies) {
                 $first = $copies->first();
                 $name = $this->prefixAbility($first->name, $first->guard_name ?? null);
                 $type = $this->teamId($first) === null ? null : $this->teamType;
-                if ($copies->count() > 1 && ($type === null || $copies->map(fn (object $row): array => $this->sourceGrantNames($row->id))->uniqueStrict()->count() > 1)) {
+                if ($copies->count() > 1 && ($type === null || $copies->map(fn (object $row): array => $this->sourceGrantIds($row->id))->uniqueStrict()->count() > 1)) {
                     $conflicts[] = $name;
                 }
                 $target = $this->connection->table($this->options->targetTables['roles']);
                 $byId = (clone $target)->where('id', $first->id)->exists();
                 $byName = $target->where('name', $name)->where('context_type', $type)->value('id');
-                if (($byId || $byName !== null) && (string) $byName !== (string) $first->id) {
+                if ((($byId || $byName !== null) && (string) $byName !== (string) $first->id)
+                    || ($byName !== null && ! $this->matchesSourceGrants($byName, $this->sourceGrantIds($first->id)))) {
                     $conflicts[] = $name;
                 }
 
@@ -253,9 +263,9 @@ final class SpatieMigrationService
                     $typed = $definitions->get('typed')?->first();
                     $existing = $this->connection->table($this->options->targetTables['roles'])
                         ->where('name', $name)->where('context_type', $this->teamType)->value('id');
-                    $grants = $this->sourceGrantNames($first->id);
-                    if (($typed !== null && $grants !== $this->sourceGrantNames($typed->id))
-                        || ($existing !== null && $grants !== $this->targetGrantNames($existing))) {
+                    $grants = $this->sourceGrantIds($first->id);
+                    if (($typed !== null && $grants !== $this->sourceGrantIds($typed->id))
+                        || ($existing !== null && ! $this->matchesSourceGrants($existing, $grants))) {
                         $conflicts[] = $name;
                     }
                 }
@@ -281,11 +291,14 @@ final class SpatieMigrationService
             $name = "CASE WHEN guard_name IS NULL OR guard_name = '' THEN name ELSE {$prefixed} END";
         }
 
-        return "({$name}) COLLATE ".$this->roleNameCollation();
+        return $this->collateRoleName($name);
     }
 
-    /** @return literal-string */
-    private function roleNameCollation(): string
+    /**
+     * @param  literal-string  $name
+     * @return literal-string
+     */
+    private function collateRoleName(string $name): string
     {
         $table = $this->options->targetTables['roles'];
         $driver = $this->connection->getDriverName();
@@ -295,12 +308,18 @@ final class SpatieMigrationService
             $collation = $this->connection->scalar("SELECT attcollation::regcollation::text FROM pg_attribute WHERE attrelid = ?::regclass AND attname = 'name'", [$grammar->wrapTable($table)]);
         } else {
             $column = $this->connection->getSchemaBuilder()->getColumn($table, 'name');
-            $collation = $grammar->wrap($column['collation'] ?? 'binary');
+            $native = $column['collation'] ?? 'binary';
+            $collation = $grammar->wrap($native);
+            if ($this->connection instanceof MySqlConnection) {
+                /** @var literal-string $charset */
+                $charset = $grammar->wrap(explode('_', $native, 2)[0]);
+                $name = "CONVERT({$name} USING {$charset})";
+            }
         }
 
         // The catalog or query grammar has already quoted this SQL identifier.
         /** @var literal-string $collation */
-        return $collation;
+        return "({$name}) COLLATE {$collation}";
     }
 
     private function teamId(object $row): int|string|null
@@ -309,28 +328,39 @@ final class SpatieMigrationService
     }
 
     /** @return array<int,string> */
-    private function sourceGrantNames(int|string $roleId): array
+    private function sourceGrantIds(int|string $roleId): array
     {
-        $grants = $this->options->sourceTables['role_has_permissions'];
-        $permissions = $this->options->sourceTables['permissions'];
-
-        return $this->connection->table($grants.' as g')->join($permissions.' as p', 'p.id', '=', 'g.permission_id')
-            ->where('g.role_id', $roleId)->get(['p.name', 'p.guard_name'])
-            ->map(fn (object $p): string => $this->prefixAbility($p->name, $p->guard_name))
-            ->unique()->sort()->values()->all();
+        return $this->connection->table($this->options->sourceTables['role_has_permissions'])
+            ->where('role_id', $roleId)->pluck('permission_id')
+            ->map(static fn ($id): string => (string) $id)->uniqueStrict()->sort(SORT_STRING)->values()->all();
     }
 
-    /** @return array<int,string>|null Null marks grants a Spatie permission cannot express. */
-    private function targetGrantNames(int|string $roleId): ?array
+    /** @param array<int,string> $sourceIds */
+    private function matchesSourceGrants(int|string $roleId, array $sourceIds, bool $allowNew = false): bool
     {
-        $grants = $this->connection->table($this->options->targetTables['role_has_permissions'].' as g')
-            ->join($this->options->targetTables['permissions'].' as p', 'p.id', '=', 'g.'.$this->options->targetColumns['permission_pivot'])
-            ->where('g.'.$this->options->targetColumns['role_pivot'], $roleId);
-        if ((clone $grants)->where(fn ($query) => $query->whereNotNull('g.target_type')->orWhereNotNull('g.condition'))->exists()) {
-            return null;
+        $columns = $this->options->targetColumns;
+        $actual = [];
+        foreach ($this->connection->table($this->options->targetTables['role_has_permissions'])
+            ->where($columns['role_pivot'], $roleId)->get() as $grant) {
+            if ($grant->target_type !== null || $grant->{$columns['target_morph']} !== null || $grant->condition !== null) {
+                return false;
+            }
+            $actual[] = (string) $grant->{$columns['permission_pivot']};
         }
 
-        return $grants->distinct()->pluck('p.name')->sort()->values()->all();
+        // Source and destination IDs may differ. Resolve through the destination's name collation.
+        $expected = [];
+        foreach ($sourceIds as $sourceId) {
+            $id = $this->resolveTargetPermissionId($sourceId);
+            if ($id === null && ! $allowNew) {
+                return false;
+            }
+            if ($id !== null) {
+                $expected[] = (string) $id;
+            }
+        }
+
+        return array_diff($actual, $expected) === [] && ($allowNew || array_diff($expected, $actual) === []);
     }
 
     private function migrateRoles(): int
@@ -521,18 +551,37 @@ final class SpatieMigrationService
         return $rows;
     }
 
+    /** @return literal-string */
+    private function sourceIdentity(string $column): string
+    {
+        /** @var literal-string $key */
+        $key = $this->connection->getQueryGrammar()->wrap('m.'.$column);
+
+        if ($this->connection instanceof MySqlConnection) {
+            return "BINARY CONVERT({$key} USING utf8mb4)";
+        }
+
+        return match ($this->connection->getDriverName()) {
+            'pgsql' => "CAST({$key} AS TEXT) COLLATE \"C\"",
+            'sqlsrv' => "CAST({$key} AS NVARCHAR(255)) COLLATE Latin1_General_100_BIN2",
+            default => "CAST({$key} AS TEXT) COLLATE BINARY",
+        };
+    }
+
     /** @return list<string> */
     private function directRoleConflicts(): array
     {
-        $holders = $this->directPermissions()->distinct()->select(['m.model_type', 'm.model_id'])
-            ->addSelect($this->options->withTeams ? 'm.'.$this->options->teamColumn.' AS team_id' : $this->connection->raw('NULL AS team_id'));
+        $modelType = $this->sourceIdentity('model_type');
+        $modelId = $this->sourceIdentity('model_id');
+        $teamId = $this->options->withTeams ? $this->sourceIdentity($this->options->teamColumn) : 'NULL';
+        $holders = $this->directPermissions()->distinct()->selectRaw("{$modelType} AS model_type, {$modelId} AS model_id, {$teamId} AS team_id");
         $nameExpression = in_array($this->connection->getDriverName(), ['mysql', 'mariadb', 'sqlsrv'], true)
             ? "CONCAT('user:', model_id, CASE WHEN team_id IS NULL THEN '' ELSE CONCAT(':team:', team_id) END)"
             : "'user:' || model_id || CASE WHEN team_id IS NULL THEN '' ELSE ':team:' || team_id END";
         $principals = $this->connection->query()->fromSub($holders, 'holders')->select('holders.*')->selectRaw($nameExpression.' AS role_name');
-        $groupName = 'role_name COLLATE '.$this->roleNameCollation();
+        $groupName = $this->collateRoleName('role_name');
         $conflicts = $this->connection->query()->fromSub(clone $principals, 'principals')
-            ->selectRaw($groupName.' AS name')->groupByRaw($groupName)->havingRaw('COUNT(*) > 1')->pluck('name')->all();
+            ->selectRaw($groupName.' AS name')->groupByRaw($groupName.', CASE WHEN team_id IS NULL THEN 0 ELSE 1 END')->havingRaw('COUNT(*) > 1')->pluck('name')->all();
         $source = $this->connection->table($this->options->sourceTables['roles']);
         $this->applyGuardFilter($source);
         foreach ($principals->get() as $principal) {
@@ -561,11 +610,11 @@ final class SpatieMigrationService
 
                 continue;
             }
-            $expected = $this->directPermissions()->where('m.model_type', $principal->model_type)->where('m.model_id', $principal->model_id)
-                ->when($this->options->withTeams, fn ($rows) => $rows->where('m.'.$this->options->teamColumn, $team))
-                ->get(['p.name', 'p.guard_name'])->map(fn ($permission) => $this->prefixAbility($permission->name, $permission->guard_name))->all();
-            $existing = $this->targetGrantNames($id);
-            if ($existing === null || array_diff($existing, $expected) !== []) {
+            $expected = $this->directPermissions()->where($this->connection->raw($modelType), $principal->model_type)
+                ->where($this->connection->raw($modelId), $principal->model_id)
+                ->when($this->options->withTeams, fn ($rows) => $rows->where($this->connection->raw($teamId), $team))
+                ->pluck('p.id')->map(static fn ($id): string => (string) $id)->values()->all();
+            if (! $this->matchesSourceGrants($id, $expected, allowNew: true)) {
                 $conflicts[] = $name;
             }
         }

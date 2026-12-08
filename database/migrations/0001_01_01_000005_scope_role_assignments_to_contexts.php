@@ -90,16 +90,22 @@ return new class extends Migration
         $this->installIndexes($assignments, [$role, 'model_type', $model], 'model_has_roles_context_unique', 'model_has_roles_global_unique', true);
     }
 
-    /** @return array<int,array<mixed>> */
+    /** @return array<int,string> */
     private function grants(string $roleColumn, int|string $roleId): array
     {
         $permission = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
         $target = config('pbac.column_names.target_morph_key', 'target_id');
 
-        return DB::table(config('pbac.table_names.role_has_permissions'))->where($roleColumn, $roleId)
-            ->select([$permission, 'target_type', $target])->distinct()
-            ->orderBy($permission)->orderBy('target_type')->orderBy($target)
-            ->get()->map(static fn (object $row): array => (array) $row)->all();
+        $table = config('pbac.table_names.role_has_permissions');
+        $columns = [$permission, 'target_type', $target];
+        if (Schema::hasColumn($table, 'condition')) {
+            $columns[] = 'condition';
+        }
+
+        // A legacy column's collation may fold two different morph types or string keys.
+        return DB::table($table)->where($roleColumn, $roleId)->get($columns)
+            ->map(static fn (object $row): string => serialize((array) $row))
+            ->uniqueStrict()->sort(SORT_STRING)->values()->all();
     }
 
     private function dropLegacyIndexes(string $roles, string $assignments, bool $hasScope): void

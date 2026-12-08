@@ -170,6 +170,7 @@ it('offers every package migration under the publish tag', function () {
         '0001_01_01_000005_scope_role_assignments_to_contexts.php',
         '0001_01_01_000006_add_role_inheritance.php',
         '0001_01_01_000007_add_condition_to_role_permissions.php',
+        '0001_01_01_000008_preserve_exact_model_identities.php',
     ]);
 
     foreach ($published as $source => $target) {
@@ -195,6 +196,7 @@ it('publishes the migrations in dependency order', function () {
         'scope_role_assignments_to_contexts.php',
         'add_role_inheritance.php',
         'add_condition_to_role_permissions.php',
+        'preserve_exact_model_identities.php',
     ]);
 });
 

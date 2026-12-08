@@ -214,7 +214,7 @@ trait HasRoles
             $keys[] = $found->getKey();
         }
 
-        return array_values(array_unique($keys, SORT_REGULAR));
+        return array_values(array_unique($keys, SORT_STRING));
     }
 
     private function resetPbacDecisionCache(): void

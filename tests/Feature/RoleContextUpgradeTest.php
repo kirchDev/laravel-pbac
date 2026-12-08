@@ -96,3 +96,11 @@ it('plans the upgrade using the role name column collation', function () {
     $migration->up();
     expect(DB::table('legacy_roles')->orderBy('id')->pluck('id')->all())->toBe([4, 9]);
 });
+
+it('compares exact target identities and conditions when checking legacy grants', function () {
+    $migration = legacyRoleContextMigration();
+    Schema::table('legacy_grants', fn (Blueprint $table) => $table->string('condition')->nullable());
+    DB::table('legacy_grants')->where('role_id', 4)->update(['condition' => 'owns-record']);
+    expect(fn () => $migration->up())->toThrow(RuntimeException::class, 'Conflicting roles: editor');
+    expect(Schema::hasColumn('legacy_roles', 'tenant_key'))->toBeTrue();
+});

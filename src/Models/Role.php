@@ -29,6 +29,14 @@ class Role extends Model
 
     protected static function booted(): void
     {
+        static::updating(function (self $role): void {
+            if ($role->isDirty('context_type') && $role->getConnection()
+                ->table(config('pbac.table_names.model_has_roles', 'model_has_roles'))
+                ->where(config('pbac.column_names.role_pivot_key') ?: 'role_id', $role->getKey())
+                ->orWhere('only_for_role_id', $role->getKey())->exists()) {
+                throw new InvalidArgumentException('Remove the role’s assignments and membership restrictions before changing its context type.');
+            }
+        });
         static::saved(fn (): null => self::flushPbacDecisionCache());
         static::deleted(fn (): null => self::flushPbacDecisionCache());
     }
