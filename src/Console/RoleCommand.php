@@ -16,6 +16,19 @@ abstract class RoleCommand extends Command
 {
     abstract protected function apply(Model $target, string $role, bool $global): void;
 
+    protected function onlyForRole(): ?string
+    {
+        if (! $this->input->hasParameterOption('--only-for-role', true)) {
+            return null;
+        }
+        $role = $this->option('only-for-role');
+        if (! is_string($role) || $role === '') {
+            throw new InvalidArgumentException('Pass a membership role name to --only-for-role.');
+        }
+
+        return $role;
+    }
+
     public function handle(): int
     {
         $role = $this->stringArgument('role');

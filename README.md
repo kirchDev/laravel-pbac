@@ -249,6 +249,7 @@ php artisan pbac:role:revoke 1 superadmin --global
 | :------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
 | `--global`                       | Target a global role.                                                                                            |
 | `--context-type`, `--context-id` | Select a context by model class or morph alias and primary key.                                                  |
+| `--only-for-role=ROLE`           | Restrict inheritance to this membership role. On revoke, remove just that restriction.                           |
 | `--model`                        | Fully qualified target model class. Overrides `pbac.models.default_model` and the default guard's auth provider. |
 | `--column`                       | Column to look the identifier up on. Defaults to the primary key.                                                |
 

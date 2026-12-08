@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Artisan;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\Project;
+use KirchDev\Pbac\Tests\Fixtures\Team;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
 function pbacConsoleUser(string $email = 'first@example.test'): User
@@ -59,6 +60,41 @@ it('assigns an context-specific role within the given project', function () {
 
     expect(Pbac::inContext(projectContext(7), fn () => $fresh->hasRole('manager')))->toBeTrue()
         ->and(Pbac::inContext(projectContext(9), fn () => $fresh->hasRole('manager')))->toBeFalse();
+});
+
+it('assigns and revokes an inherited role by membership restriction in the selected context', function () {
+    $team = Team::create(['name' => 'Editors']);
+    $project = Project::create(['name' => 'Workspace']);
+    $other = Project::create(['name' => 'Other']);
+    $editor = Role::findOrCreate('editor', Project::class);
+    $lead = Role::findOrCreate('lead', Team::class);
+    $member = Role::findOrCreate('member', Team::class);
+    $team->assignRole($editor, context: $project);
+    $team->assignRole($editor, context: $project, onlyForRole: $member);
+    $team->assignRole($editor, context: $other, onlyForRole: $lead);
+    $options = [
+        'identifier' => (string) $team->getKey(),
+        'role' => 'editor',
+        '--model' => Team::class,
+        '--context-type' => Project::class,
+        '--context-id' => (string) $project->getKey(),
+    ];
+
+    $this->artisan('pbac:role:assign', $options + ['--only-for-role' => 'lead'])->assertSuccessful();
+    $assignments = fn () => $team->roles()->wherePivot('context_id', (string) $project->getKey());
+    expect($assignments()->count())->toBe(3)
+        ->and($assignments()->wherePivot('only_for_role_id', $lead->getKey())->exists())->toBeTrue();
+
+    $this->artisan('pbac:role:revoke', $options + ['--only-for-role' => null])->assertFailed();
+    $this->artisan('pbac:role:revoke', $options + ['--only-for-role' => 'missing'])->assertFailed();
+    expect($assignments()->count())->toBe(3);
+    $this->artisan('pbac:role:revoke', $options + ['--only-for-role' => 'lead'])->assertSuccessful();
+    expect($assignments()->count())->toBe(2)
+        ->and($assignments()->wherePivot('only_for_role_id', $lead->getKey())->exists())->toBeFalse();
+
+    $this->artisan('pbac:role:revoke', $options)->assertSuccessful();
+    expect($assignments()->count())->toBe(0)
+        ->and($team->roles()->wherePivot('context_id', (string) $other->getKey())->count())->toBe(1);
 });
 
 it('refuses to act when neither scope flag is given ', function () {
