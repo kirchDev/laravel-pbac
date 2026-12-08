@@ -35,8 +35,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: kirchDev/workflows/.github/workflows/_ci-laravel.yml@c32ca1bf9458d159f6ef3481eee7dde8186a22be # v0.19.3
+    uses: kirchDev/workflows/.github/workflows/_ci-laravel.yml@c105969409177076ae96a26c30588f6adf52db7c # kirchDev/workflows#124
     with:
       php-versions: '["8.4", "8.5"]'
       laravel-versions: '["13.*"]'
       postgres-database: pbac_test
+      mysql: true
+      mariadb: true
