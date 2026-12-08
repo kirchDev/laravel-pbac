@@ -461,7 +461,8 @@ final class SpatieMigrationService
         $count = 0;
 
         $this->sourceRoleReferences('role_has_permissions')
-            ->select('source_role.id as role_id', 'pivot.permission_id')->orderBy('source_role.id')
+            ->select('source_role.id as role_id', 'pivot.permission_id')
+            ->orderBy('pivot.role_id')->orderBy('pivot.permission_id')
             ->each(function (object $row) use (&$count): void {
                 $roleId = $this->roleMap[$row->role_id]['id'] ?? null;
                 $permissionId = $this->resolveTargetPermissionId($row->permission_id);
@@ -506,36 +507,48 @@ final class SpatieMigrationService
     {
         $count = 0;
 
-        $this->sourceRoleReferences('model_has_roles')
-            ->select('pivot.*', 'source_role.id as source_role_id')->orderBy('source_role.id')
-            ->each(function (object $row) use (&$count): void {
-                $roleId = $this->roleMap[$row->source_role_id]['id'] ?? null;
+        $rows = $this->sourceRoleReferences('model_has_roles')->select('pivot.*', 'source_role.id as source_role_id')
+            ->orderBy('pivot.role_id');
+        $this->orderBySourceModel($rows, 'model_has_roles', 'pivot');
+        $rows->each(function (object $row) use (&$count): void {
+            $roleId = $this->roleMap[$row->source_role_id]['id'] ?? null;
 
-                if ($roleId === null) {
-                    return;
-                }
+            if ($roleId === null) {
+                return;
+            }
 
-                $team = $this->roleMap[$row->source_role_id]['team'];
-                $assignedTeam = $this->teamId($row);
-                if ($team === null && $assignedTeam !== null) {
-                    $team = $assignedTeam;
-                    $roleId = $this->teamCopyIds[$row->source_role_id];
-                } elseif ($assignedTeam !== null && (string) $assignedTeam !== (string) $team) {
-                    throw new RuntimeException("Role [{$row->source_role_id}] and assignment have different team scopes.");
-                }
-                $this->connection->table($this->options->targetTables['model_has_roles'])->updateOrInsert([
-                    'only_for_role_id' => null,
-                    $this->options->targetColumns['role_pivot'] => $roleId,
-                    'model_type' => $row->model_type,
-                    'context_type' => $team === null ? null : $this->teamType,
-                    'context_id' => $team,
-                    $this->options->targetColumns['model_morph'] => $row->model_id,
-                ]);
+            $team = $this->roleMap[$row->source_role_id]['team'];
+            $assignedTeam = $this->teamId($row);
+            if ($team === null && $assignedTeam !== null) {
+                $team = $assignedTeam;
+                $roleId = $this->teamCopyIds[$row->source_role_id];
+            } elseif ($assignedTeam !== null && (string) $assignedTeam !== (string) $team) {
+                throw new RuntimeException("Role [{$row->source_role_id}] and assignment have different team scopes.");
+            }
+            $this->connection->table($this->options->targetTables['model_has_roles'])->updateOrInsert([
+                'only_for_role_id' => null,
+                $this->options->targetColumns['role_pivot'] => $roleId,
+                'model_type' => $row->model_type,
+                'context_type' => $team === null ? null : $this->teamType,
+                'context_id' => $team,
+                $this->options->targetColumns['model_morph'] => $row->model_id,
+            ]);
 
-                $count++;
-            });
+            $count++;
+        });
 
         return $count;
+    }
+
+    /** @param 'model_has_roles'|'model_has_permissions' $source */
+    private function orderBySourceModel(Builder $rows, string $source, string $alias): void
+    {
+        $rows->orderBy($alias.'.model_type')->orderBy($alias.'.model_id');
+        // A team-enabled source still needs its whole pivot key when importing without team scoping.
+        $team = $this->options->teamColumn;
+        if ($this->connection->getSchemaBuilder()->hasColumn($this->options->sourceTables[$source], $team)) {
+            $rows->orderBy($alias.'.'.$team);
+        }
     }
 
     private function shouldCollapseDirectPermissions(): bool
@@ -636,36 +649,36 @@ final class SpatieMigrationService
         $rolePivot = $this->options->targetColumns['role_pivot'];
         $modelMorph = $this->options->targetColumns['model_morph'];
 
-        $this->directPermissions()->select('m.*')
-            ->orderBy('m.model_id')
-            ->each(function (object $row) use (&$count, $rolePivot, $modelMorph): void {
-                $permissionId = $this->resolveTargetPermissionId($row->permission_id);
+        $rows = $this->directPermissions()->select('m.*')->orderBy('m.permission_id');
+        $this->orderBySourceModel($rows, 'model_has_permissions', 'm');
+        $rows->each(function (object $row) use (&$count, $rolePivot, $modelMorph): void {
+            $permissionId = $this->resolveTargetPermissionId($row->permission_id);
 
-                if ($permissionId === null) {
-                    return;
-                }
+            if ($permissionId === null) {
+                return;
+            }
 
-                $team = $this->teamId($row);
-                $type = $team === null ? null : $this->teamType;
-                $roleName = 'user:'.$row->model_id.($team === null ? '' : ':team:'.$team);
-                $unique = ['name' => $roleName, 'context_type' => $type];
+            $team = $this->teamId($row);
+            $type = $team === null ? null : $this->teamType;
+            $roleName = 'user:'.$row->model_id.($team === null ? '' : ':team:'.$team);
+            $unique = ['name' => $roleName, 'context_type' => $type];
 
-                $now = $this->connection->raw('CURRENT_TIMESTAMP');
-                $roleId = $this->upsertDefinition('role', $unique, ['created_at' => $now, 'updated_at' => $now]);
+            $now = $this->connection->raw('CURRENT_TIMESTAMP');
+            $roleId = $this->upsertDefinition('role', $unique, ['created_at' => $now, 'updated_at' => $now]);
 
-                $this->importGrant($roleId, $permissionId);
+            $this->importGrant($roleId, $permissionId);
 
-                $this->connection->table($this->options->targetTables['model_has_roles'])->updateOrInsert([
-                    'only_for_role_id' => null,
-                    $rolePivot => $roleId,
-                    'model_type' => $row->model_type,
-                    $modelMorph => $row->model_id,
-                    'context_type' => $type,
-                    'context_id' => $team,
-                ]);
+            $this->connection->table($this->options->targetTables['model_has_roles'])->updateOrInsert([
+                'only_for_role_id' => null,
+                $rolePivot => $roleId,
+                'model_type' => $row->model_type,
+                $modelMorph => $row->model_id,
+                'context_type' => $type,
+                'context_id' => $team,
+            ]);
 
-                $count++;
-            });
+            $count++;
+        });
 
         return $count;
     }

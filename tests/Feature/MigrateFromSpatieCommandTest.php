@@ -139,6 +139,46 @@ function seedSpatieFixture(): void
     ]);
 }
 
+it('imports every grant and membership across page boundaries with tied role or holder keys', function () {
+    DB::table('roles')->insert(['id' => 1, 'name' => 'editor', 'guard_name' => 'web']);
+    $ids = range(1, 1003);
+    $name = static fn (int $id): string => sprintf('ability.%04d', $id);
+    foreach (array_chunk(array_reverse($ids), 150) as $chunk) {
+        DB::table('permissions')->insert(array_map(fn ($id) => ['id' => $id, 'name' => $name($id), 'guard_name' => 'web'], $chunk));
+        DB::table('role_has_permissions')->insert(array_map(fn ($id) => ['role_id' => 1, 'permission_id' => $id], $chunk));
+        DB::table('model_has_roles')->insert(array_map(fn ($id) => ['role_id' => 1, 'model_type' => 'User', 'model_id' => 7, 'team_id' => $id], $chunk));
+        DB::table('model_has_permissions')->insert(array_map(fn ($id) => ['permission_id' => $id, 'model_type' => 'User', 'model_id' => 8, 'team_id' => 1], $chunk));
+    }
+
+    if (DB::getDriverName() === 'sqlite') {
+        // Switch between two valid scan orders across pages without changing any source row.
+        DB::statement('CREATE INDEX source_grant_scan ON role_has_permissions(role_id, permission_id DESC)');
+        DB::listen(function ($query) {
+            if (str_contains($query->sql, '"role_has_permissions" as "pivot"') && str_contains($query->sql, 'limit 1000 offset 0')) {
+                DB::statement('DROP INDEX source_grant_scan');
+                DB::statement('CREATE INDEX source_grant_scan ON role_has_permissions(role_id, permission_id ASC)');
+            }
+        });
+    }
+
+    $this->artisan('pbac:migrate-from-spatie', [
+        '--with-teams' => true, '--team-model' => Project::class, '--collapse-direct-permissions' => true, '--commit' => true,
+    ])->assertSuccessful();
+
+    $grants = fn ($roleId) => DB::table('pbac_role_has_permissions as grants')
+        ->join('pbac_permissions as p', 'p.id', '=', 'grants.permission_id')
+        ->where('grants.role_id', $roleId)->orderBy('p.name')->pluck('p.name')->all();
+    $typed = DB::table('pbac_roles')->where('name', 'editor')->where('context_type', Project::class)->sole();
+    $synthetic = DB::table('pbac_roles')->where('name', 'user:8:team:1')->sole();
+    $abilities = array_map($name, $ids);
+    expect($grants(1))->toBe($abilities)
+        ->and($grants($typed->id))->toBe($abilities)
+        ->and($grants($synthetic->id))->toBe($abilities)
+        ->and(DB::table('pbac_model_has_roles')->where('role_id', $typed->id)->where('model_id', 7)->pluck('context_id')
+            ->map(fn ($id) => (int) $id)->sort()->values()->all())->toBe($ids)
+        ->and(DB::table('pbac_model_has_roles')->where('role_id', $synthetic->id)->where('model_id', 8)->value('context_id'))->toBe('1');
+});
+
 it('dry-runs the migration without persisting anything', function () {
     seedSpatieFixture();
 
