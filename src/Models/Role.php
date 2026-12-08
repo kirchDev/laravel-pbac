@@ -26,6 +26,7 @@ class Role extends Model
     protected $fillable = [
         'name',
         'context_type',
+        'context_id',
     ];
 
     protected static function booted(): void
@@ -35,16 +36,30 @@ class Role extends Model
     }
 
     /** @return array<string, mixed> */
+    protected function getAttributesForInsert(): array
+    {
+        $attributes = parent::getAttributesForInsert();
+        if (isset($attributes['context_type']) !== isset($attributes['context_id'])) {
+            throw new InvalidArgumentException('A role requires both a context type and ID, or neither.');
+        }
+
+        return $attributes;
+    }
+
+    /** @return array<string, mixed> */
     protected function getDirtyForUpdate(): array
     {
         $dirty = parent::getDirtyForUpdate();
-        if (array_key_exists('context_type', $dirty)) {
-            // A partial select may omit the original type, even if the caller supplied the same value.
-            if (array_key_exists('context_type', $this->getRawOriginal())
-                || $this->setKeysForSaveQuery($this->newModelQuery())->toBase()->value('context_type') !== $dirty['context_type']) {
-                throw new InvalidArgumentException('A role’s context type cannot be changed after creation.');
+        foreach (['context_type', 'context_id'] as $column) {
+            if (! array_key_exists($column, $dirty)) {
+                continue;
             }
-            unset($dirty['context_type']);
+            // A partial select may omit the original scope even when the caller supplied the same value.
+            if (array_key_exists($column, $this->getRawOriginal())
+                || $this->setKeysForSaveQuery($this->newModelQuery())->toBase()->useWritePdo()->value($column) !== $dirty[$column]) {
+                throw new InvalidArgumentException('A role’s context type and ID cannot be changed after creation.');
+            }
+            unset($dirty[$column]);
         }
 
         return $dirty;
@@ -80,19 +95,35 @@ class Role extends Model
             ->withPivot(['target_type', $targetMorphKey, 'condition']);
     }
 
-    public static function findOrCreate(string $name, ?string $contextType = null): static
+    public static function findOrCreate(string $name, Model|string|null $context = null): static
     {
-        return static::query()->firstOrCreate(['name' => $name, 'context_type' => self::contextMorphType($contextType)]);
+        return static::query()->firstOrCreate(['name' => $name, ...self::contextAttributes($context)]);
     }
 
-    public static function findByName(string $name, ?string $contextType = null): static
+    public static function findByName(string $name, Model|string|null $context = null): static
     {
-        return static::query()->where('name', $name)->where('context_type', self::contextMorphType($contextType))->firstOrFail();
+        return static::query()->where('name', $name)->where(self::contextAttributes($context))->firstOrFail();
+    }
+
+    /** @return array{context_type: ?string, context_id: ?string} */
+    private static function contextAttributes(Model|string|null $context): array
+    {
+        if (is_string($context) || ($context !== null && ! $context->exists)) {
+            throw new InvalidArgumentException('Pass a persisted context model when resolving a scoped role.');
+        }
+        $identity = $context === null ? null : ModelIdentifier::fromModel($context);
+
+        return ['context_type' => $identity?->type, 'context_id' => $identity === null ? null : (string) $identity->id];
     }
 
     public function setContextTypeAttribute(?string $value): void
     {
         $this->attributes['context_type'] = self::contextMorphType($value);
+    }
+
+    public function setContextIdAttribute(int|string|null $value): void
+    {
+        $this->attributes['context_id'] = $value === null ? null : (string) $value;
     }
 
     private static function contextMorphType(?string $type): ?string

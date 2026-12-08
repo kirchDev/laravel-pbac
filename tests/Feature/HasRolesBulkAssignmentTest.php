@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Role;
-use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
 it('assigns multiple roles in a single call', function () {
@@ -76,10 +75,10 @@ it('detaches every role when syncRoles receives an empty iterable', function () 
 
 it('replaces only roles in the selected scope', function (bool $global, bool $clear, array $expected) {
     $user = User::query()->create(['name' => 'Member', 'email' => 'member@example.com']);
-    $user->assignRole(Role::findOrCreate('editor', Project::class), context: projectContext(1));
-    $user->assignRole(Role::findOrCreate('owner', Project::class), context: projectContext(2));
+    $user->assignRole(Role::findOrCreate('editor', projectContext(1)), context: projectContext(1));
+    $user->assignRole(Role::findOrCreate('owner', projectContext(2)), context: projectContext(2));
     $user->assignRole(Role::findOrCreate('support'), global: true);
-    Role::findOrCreate('viewer', $global ? null : Project::class);
+    Role::findOrCreate('viewer', $global ? null : projectContext(1));
     Pbac::setContext(projectContext(1));
 
     $user->syncRoles($clear ? [] : ['viewer'], global: $global);
@@ -95,7 +94,7 @@ it('replaces only roles in the selected scope', function (bool $global, bool $cl
 it('resolves bulk role names against the active model context', function () {
     $user = User::query()->create(['name' => 'Bulk G', 'email' => 'bulk-g@example.com']);
 
-    $ownerOrgOne = Role::findOrCreate('owner', Project::class);
+    $ownerOrgOne = Role::findOrCreate('owner', projectContext(1));
 
     Pbac::setContext(projectContext(1));
 

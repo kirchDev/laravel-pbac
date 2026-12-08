@@ -45,9 +45,9 @@ describe('Role model', function () {
     });
 
     it('finds a role by name in its context type', function () {
-        $role = Role::findOrCreate('owner', Project::class);
+        $role = Role::findOrCreate('owner', projectContext(1));
 
-        expect(Role::findByName('owner', Project::class)->getKey())->toBe($role->getKey());
+        expect(Role::findByName('owner', projectContext(1))->getKey())->toBe($role->getKey());
     });
 
     it('throws ModelNotFoundException when findByName misses', function () {
@@ -111,7 +111,7 @@ describe('hasRole isFillable + integration', function () {
 
     it('excludes typed roles after the user clears the context', function () {
         $user = User::query()->create(['name' => 'Reset', 'email' => 'reset@example.com']);
-        Role::findOrCreate('staff', Project::class);
+        Role::findOrCreate('staff', projectContext(1));
 
         Pbac::setContext(projectContext(1));
         $user->assignRole('staff');

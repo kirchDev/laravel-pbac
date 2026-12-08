@@ -35,7 +35,7 @@ it('throws with the global-scope message for a missing global role', function ()
     $user = User::query()->create(['name' => 'GlobalOnly', 'email' => 'global-only@example.com']);
 
     expect(fn () => $user->assignRole('phantom', global: true))
-        ->toThrow(InvalidArgumentException::class, 'Role [phantom] not found in the selected context type.');
+        ->toThrow(InvalidArgumentException::class, 'Role [phantom] not found in the selected context.');
 });
 
 it('runs RolePermissionQuery without an active context', function () {

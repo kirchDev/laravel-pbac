@@ -136,12 +136,14 @@ function seedSpatieFixture(): void
 
 it('imports every grant and membership across page boundaries with tied role or holder keys', function () {
     DB::table('roles')->insert(['id' => 1, 'name' => 'editor', 'guard_name' => 'web']);
+    DB::table('roles')->insert(['id' => 2, 'name' => 'observer', 'guard_name' => 'web']);
+    DB::table('model_has_roles')->insert(['role_id' => 1, 'model_type' => 'User', 'model_id' => 7, 'team_id' => 1]);
     $ids = range(1, 1003);
     $name = static fn (int $id): string => sprintf('ability.%04d', $id);
     foreach (array_chunk(array_reverse($ids), 150) as $chunk) {
         DB::table('permissions')->insert(array_map(fn ($id) => ['id' => $id, 'name' => $name($id), 'guard_name' => 'web'], $chunk));
         DB::table('role_has_permissions')->insert(array_map(fn ($id) => ['role_id' => 1, 'permission_id' => $id], $chunk));
-        DB::table('model_has_roles')->insert(array_map(fn ($id) => ['role_id' => 1, 'model_type' => 'User', 'model_id' => 7, 'team_id' => $id], $chunk));
+        DB::table('model_has_roles')->insert(array_map(fn ($id) => ['role_id' => 2, 'model_type' => 'User', 'model_id' => 7, 'team_id' => $id], $chunk));
         DB::table('model_has_permissions')->insert(array_map(fn ($id) => ['permission_id' => $id, 'model_type' => 'User', 'model_id' => 8, 'team_id' => 1], $chunk));
     }
 
@@ -169,9 +171,10 @@ it('imports every grant and membership across page boundaries with tied role or 
     expect($grants(1))->toBe($abilities)
         ->and($grants($typed->id))->toBe($abilities)
         ->and($grants($synthetic->id))->toBe($abilities)
-        ->and(DB::table('pbac_model_has_roles')->where('role_id', $typed->id)->where('model_id', 7)->pluck('context_id')
+        ->and(DB::table('pbac_model_has_roles')->join('pbac_roles', 'pbac_roles.id', '=', 'role_id')->where('name', 'observer')->where('model_id', 7)->pluck('context_id')
             ->map(fn ($id) => (int) $id)->sort()->values()->all())->toBe($ids)
-        ->and(DB::table('pbac_model_has_roles')->where('role_id', $synthetic->id)->where('model_id', 8)->value('context_id'))->toBe('1');
+        ->and(DB::table('pbac_model_has_roles')->where('role_id', $synthetic->id)->where('model_id', 8)->exists())->toBeTrue()
+        ->and($synthetic->context_id)->toBe('1');
 });
 
 it('dry-runs the migration without persisting anything', function () {
@@ -193,12 +196,12 @@ it('migrates permissions, roles, grants, and assignments when --commit is set', 
         ->assertSuccessful();
 
     expect(DB::table('pbac_permissions')->count())->toBe(3)
-        ->and(DB::table('pbac_roles')->count())->toBe(2)
-        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(3)
+        ->and(DB::table('pbac_roles')->count())->toBe(3)
+        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(4)
         ->and(DB::table('pbac_model_has_roles')->count())->toBe(2);
 
     expect(DB::table('pbac_roles')->where('name', 'editor')->where('context_type', Project::class)->value('id'))->toBe(2)
-        ->and(DB::table('pbac_model_has_roles')->where('role_id', 2)->where('context_type', Project::class)->value('context_id'))->toBe('1')
+        ->and(DB::table('pbac_roles')->where('name', 'editor')->orderBy('id')->pluck('context_id', 'id')->all())->toBe([2 => '1', 3 => '2'])
         ->and(DB::table('pbac_roles')->where('name', 'admin')->whereNull('context_type')->value('id'))->toBe(1);
 });
 
@@ -209,8 +212,8 @@ it('is idempotent — running --commit twice produces the same end state', funct
     $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true])->assertSuccessful();
 
     expect(DB::table('pbac_permissions')->count())->toBe(3)
-        ->and(DB::table('pbac_roles')->count())->toBe(2)
-        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(3)
+        ->and(DB::table('pbac_roles')->count())->toBe(3)
+        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(4)
         ->and(DB::table('pbac_model_has_roles')->count())->toBe(2);
 });
 
@@ -279,57 +282,66 @@ it('refuses to run when a required source table is missing', function () {
         ->assertFailed();
 });
 
-it('reports conflicting imported team roles before writing any target rows', function () {
+it('preserves independent permissions for same-named source roles in different teams', function () {
     seedSpatieFixture();
-    DB::table('role_has_permissions')->where('role_id', 3)->delete();
-    DB::table('roles')->insert([
-        ['id' => 11, 'name' => 'writer', 'guard_name' => 'web', 'team_id' => 1],
-        ['id' => 12, 'name' => 'writer', 'guard_name' => 'web', 'team_id' => 2],
-    ]);
-    DB::table('role_has_permissions')->insert(['role_id' => 11, 'permission_id' => 2]);
+    DB::table('role_has_permissions')->where('role_id', 3)->update(['permission_id' => 2]);
+    $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true])->assertSuccessful();
 
-    $status = Artisan::call('pbac:migrate-from-spatie', ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true]);
-    expect($status)->toBe(1)
-        ->and(Artisan::output())->toContain('editor', 'writer')
-        ->and(DB::table('pbac_roles')->count())->toBe(0)
-        ->and(DB::table('pbac_permissions')->count())->toBe(0);
+    expect(DB::table('pbac_roles')->where('name', 'editor')->orderBy('id')->pluck('context_id', 'id')->all())->toBe([2 => '1', 3 => '2'])
+        ->and(DB::table('pbac_role_has_permissions as g')->join('pbac_permissions as p', 'p.id', '=', 'g.permission_id')
+            ->whereIn('g.role_id', [2, 3])->orderBy('g.role_id')->pluck('p.name', 'g.role_id')->all())->toBe([2 => 'posts.update', 3 => 'posts.delete']);
 });
 
 it('requires a team model for a team import', function () {
     $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true])->expectsOutputToContain('--team-model')->assertFailed();
 });
 
-it('imports a team membership of a global definition without changing its reach', function () {
+it('copies a global definition into each team that holds it, retaining its original id and reach', function (bool $teamless) {
     seedSpatieFixture();
-    DB::table('model_has_roles')->insert(['role_id' => 1, 'team_id' => 7, 'model_type' => 'App\\Models\\User', 'model_id' => 99]);
+    if (! $teamless) {
+        DB::table('model_has_roles')->where('role_id', 1)->delete();
+    }
+    foreach ([7, 9] as $team) {
+        DB::table('model_has_roles')->insert(['role_id' => 1, 'team_id' => $team, 'model_type' => 'user', 'model_id' => 99]);
+    }
 
     $options = ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true];
     $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
     $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
 
-    $typed = DB::table('pbac_roles')->where('name', 'admin')->where('context_type', Project::class)->sole();
-    expect($typed->id)->not->toBe(1)
-        ->and(DB::table('pbac_model_has_roles')->where('model_id', 99)->pluck('role_id', 'context_id')->all())->toBe([7 => $typed->id])
-        ->and(DB::table('pbac_model_has_roles')->where('role_id', 1)->whereNull('context_id')->pluck('model_id')->all())->toBe([10])
-        ->and(DB::table('pbac_role_has_permissions')->where('role_id', $typed->id)->orderBy('permission_id')->pluck('permission_id')->all())
-        ->toBe(DB::table('pbac_role_has_permissions')->where('role_id', 1)->orderBy('permission_id')->pluck('permission_id')->all());
-});
+    $entries = DB::table('pbac_roles')->where('name', 'admin')->where('context_type', Project::class)->orderBy('context_id')->get();
+    expect($entries->pluck('context_id')->all())->toBe(['7', '9'])
+        ->and(DB::table('pbac_roles')->where('id', 1)->whereNull('context_id')->exists())->toBeTrue()
+        ->and(DB::table('pbac_model_has_roles')->where('role_id', 1)->pluck('model_id')->all())->toBe($teamless ? [10] : []);
+    foreach ($entries as $entry) {
+        expect(DB::table('pbac_model_has_roles')->where('role_id', $entry->id)->pluck('model_id')->all())->toBe([99])
+            ->and(DB::table('pbac_role_has_permissions')->where('role_id', $entry->id)->orderBy('permission_id')->pluck('permission_id')->all())
+            ->toBe(DB::table('pbac_role_has_permissions')->where('role_id', 1)->orderBy('permission_id')->pluck('permission_id')->all());
+    }
+})->with([true, false]);
 
-it('uses the destination name collation when planning team role merges and conflicts', function () {
+it('uses the destination name collation when comparing a team role with a global copy', function () {
     if (DB::getDriverName() !== 'sqlite') {
         $this->markTestSkipped('This fixture uses SQLite NOCASE.');
     }
+    $this->artisan('migrate:fresh')->run();
+    $migrations = glob(__DIR__.'/../../database/migrations/*.php');
+    (require array_shift($migrations))->up();
     Schema::table('pbac_roles', fn (Blueprint $table) => $table->string('name')->collation('NOCASE')->change());
+    foreach ($migrations as $path) {
+        (require $path)->up();
+    }
+    createSpatieFixtureTables();
     seedSpatieFixture();
-    DB::table('roles')->where('id', 3)->update(['name' => 'EDITOR']);
+    DB::table('roles')->where('id', 3)->update(['name' => 'ADMIN']);
+    DB::table('model_has_roles')->insert(['role_id' => 1, 'model_type' => 'User', 'model_id' => 7, 'team_id' => 2]);
     $options = ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true];
 
-    DB::table('role_has_permissions')->insert(['role_id' => 3, 'permission_id' => 2]);
-    $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('Conflicting roles: editor')->assertFailed();
+    $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('Conflicting roles: admin')->assertFailed();
     expect(DB::table('pbac_roles')->count())->toBe(0);
-    DB::table('role_has_permissions')->where(['role_id' => 3, 'permission_id' => 2])->delete();
+    DB::table('role_has_permissions')->insert(['role_id' => 3, 'permission_id' => 2]);
     $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
-    expect(DB::table('pbac_roles')->where('name', 'EDITOR')->pluck('id')->all())->toBe([2]);
+    expect(DB::table('pbac_roles')->where('name', 'admin')->orderBy('id')->pluck('id')->all())->toBe([1, 3]);
 });
 
 it('reports generated role name collisions before importing source grants', function () {
@@ -339,10 +351,10 @@ it('reports generated role name collisions before importing source grants', func
         ['model_type' => 'App\\Models\\User', 'model_id' => 31, 'permission_id' => 1, 'team_id' => 1],
         ['model_type' => 'App\\Models\\User', 'model_id' => 32, 'permission_id' => 1, 'team_id' => 1],
     ]);
-    DB::table('roles')->insert(['id' => 5, 'name' => 'user:31:team:1', 'team_id' => 2, 'guard_name' => 'web']);
-    DB::table('pbac_roles')->insert(['id' => 10, 'name' => 'user:32:team:1', 'context_type' => Project::class]);
+    DB::table('roles')->insert(['id' => 5, 'name' => 'user:31:team:1', 'team_id' => 1, 'guard_name' => 'web']);
+    DB::table('pbac_roles')->insert(['id' => 10, 'name' => 'user:32:team:1', 'context_type' => Project::class, 'context_id' => '1']);
     DB::table('pbac_model_has_roles')->insert([
-        'role_id' => 10, 'model_type' => 'App\\Models\\Another', 'model_id' => 32, 'context_type' => Project::class, 'context_id' => '1',
+        'role_id' => 10, 'model_type' => 'App\\Models\\Another', 'model_id' => 32,
     ]);
 
     $status = Artisan::call('pbac:migrate-from-spatie', [
@@ -376,7 +388,7 @@ it('generates destination keys for imported permissions, team copies and collaps
     foreach ($ids as $id) {
         expect($type === 'uuid' ? Str::isUuid($id) : Str::isUlid($id))->toBeTrue();
     }
-    expect(DB::table('pbac_model_has_roles')->where('context_id', '3')->count())->toBe(2);
+    expect(DB::table('pbac_model_has_roles')->join('pbac_roles', 'pbac_roles.id', '=', 'role_id')->where('context_id', '3')->count())->toBe(2);
 })->with([
     ['uuid', UuidRole::class, UuidPermission::class],
     ['ulid', UlidRole::class, UlidPermission::class],
@@ -406,7 +418,7 @@ it('aligns the PostgreSQL role allocator only when a team import commits success
 
 it('matches a global team membership to an existing team definition only for identical grants', function () {
     seedSpatieFixture();
-    DB::table('roles')->insert(['id' => 6, 'name' => 'admin', 'team_id' => 9, 'guard_name' => 'web']);
+    DB::table('roles')->insert(['id' => 6, 'name' => 'admin', 'team_id' => 7, 'guard_name' => 'web']);
     DB::table('model_has_roles')->insert(['role_id' => 1, 'team_id' => 7, 'model_type' => 'user', 'model_id' => 99]);
     $options = ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true];
     $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('Conflicting roles: admin')->assertFailed();
@@ -416,15 +428,15 @@ it('matches a global team membership to an existing team definition only for ide
         ['role_id' => 6, 'permission_id' => 2],
     ]);
     $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
-    expect(DB::table('pbac_model_has_roles')->where('model_id', 99)->pluck('role_id', 'context_id')->all())->toBe([7 => 6]);
+    expect(DB::table('pbac_model_has_roles')->where('model_id', 99)->pluck('role_id')->all())->toBe([6]);
 });
 
 it('imports an unrestricted assignment alongside a restricted one for the same role', function () {
     seedSpatieFixture();
     $options = ['--commit' => true, '--with-teams' => true, '--team-model' => Project::class];
     $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
-    $assignments = DB::table('pbac_model_has_roles')->where('role_id', 2)->where('context_id', '1');
-    $limiter = DB::table('pbac_roles')->insertGetId(['name' => 'lead', 'context_type' => 'App\\Models\\User']);
+    $assignments = DB::table('pbac_model_has_roles')->where('role_id', 2);
+    $limiter = DB::table('pbac_roles')->insertGetId(['name' => 'lead', 'context_type' => 'App\\Models\\User', 'context_id' => '20']);
     $assignments->update(['only_for_role_id' => $limiter]);
 
     $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
@@ -445,8 +457,8 @@ it('refuses to regrant an unconditional Spatie permission over an existing condi
 it('reports all conflicting existing grants on ordinary team and global definitions before importing', function () {
     seedSpatieFixture();
     DB::table('pbac_roles')->insert([
-        ['id' => 1, 'name' => 'admin', 'context_type' => null],
-        ['id' => 2, 'name' => 'editor', 'context_type' => Project::class],
+        ['id' => 1, 'name' => 'admin', 'context_type' => null, 'context_id' => null],
+        ['id' => 2, 'name' => 'editor', 'context_type' => Project::class, 'context_id' => '1'],
     ]);
     $extra = DB::table('pbac_permissions')->insertGetId(['name' => 'extra']);
     DB::table('pbac_role_has_permissions')->insert([
@@ -460,13 +472,16 @@ it('reports all conflicting existing grants on ordinary team and global definiti
         ->and(DB::table('pbac_model_has_roles')->count())->toBe(0);
 });
 
-it('treats numeric-looking permission names as distinct when comparing merged grant sets', function () {
+it('lists every team whose global copy conflicts, including numeric-looking permission names', function () {
     seedSpatieFixture();
     DB::table('permissions')->where('id', 1)->update(['name' => '1']);
     DB::table('permissions')->where('id', 2)->update(['name' => '01']);
-    DB::table('role_has_permissions')->insert(['role_id' => 3, 'permission_id' => 2]);
+    DB::table('roles')->whereIn('id', [2, 3])->update(['name' => 'admin']);
+    foreach ([1, 2] as $team) {
+        DB::table('model_has_roles')->insert(['role_id' => 1, 'team_id' => $team, 'model_type' => 'User', 'model_id' => 10]);
+    }
     $options = ['--commit' => true, '--with-teams' => true, '--team-model' => Project::class];
-    $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('editor')->assertFailed();
+    $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('admin (team 1), admin (team 2)')->assertFailed();
     expect(DB::table('pbac_roles')->count())->toBe(0);
 });
 
@@ -514,8 +529,8 @@ it('resolves case-insensitive foreign keys to their source role and permission I
     $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
     $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
     $copy = DB::table('pbac_roles')->where('name', 'editor')->whereNotNull('context_type')->sole();
-    expect(DB::table('pbac_model_has_roles')->orderBy('context_id')->pluck('role_id')->all())->toBe([$first, $first, $copy->id])
-        ->and(DB::table('pbac_role_has_permissions')->pluck('role_id')->all())->toEqualCanonicalizing([$editor, $first, $copy->id]);
+    expect(DB::table('pbac_model_has_roles')->join('pbac_roles', 'pbac_roles.id', '=', 'role_id')->orderBy('context_id')->pluck('role_id')->all())->toBe([$first, $duplicate, $copy->id])
+        ->and(DB::table('pbac_role_has_permissions')->pluck('role_id')->all())->toEqualCanonicalizing([$editor, $first, $duplicate, $copy->id]);
 })->with([
     ['uuid', UuidRole::class, UuidPermission::class],
     ['ulid', UlidRole::class, UlidPermission::class],

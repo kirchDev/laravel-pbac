@@ -17,8 +17,8 @@ it('grants team members the roles held by their team in the active project', fun
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team A']);
     $project = projectContext(1);
-    $member = Role::findOrCreate('member', Team::class)->givePermissionTo('teams.read');
-    $viewer = Role::findOrCreate('viewer', Project::class)->givePermissionTo('projects.read');
+    $member = Role::findOrCreate('member', $team)->givePermissionTo('teams.read');
+    $viewer = Role::findOrCreate('viewer', $project)->givePermissionTo('projects.read');
 
     $actor->assignRole($member, context: $team);
     $team->assignRole($viewer, context: $project);
@@ -37,10 +37,10 @@ it('keeps independent restrictions and clears cached access when either assignme
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team A']);
     $project = projectContext(1);
-    $lead = Role::findOrCreate('lead', Team::class);
-    $auditor = Role::findOrCreate('auditor', Team::class);
-    $member = Role::findOrCreate('member', Team::class);
-    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
+    $lead = Role::findOrCreate('lead', $team);
+    $auditor = Role::findOrCreate('auditor', $team);
+    $member = Role::findOrCreate('member', $team);
+    $editor = Role::findOrCreate('editor', $project)->givePermissionTo('edit');
 
     $actor->assignRole($member, context: $team);
     $team->assignRole($editor, context: $project, onlyForRole: $lead);
@@ -74,12 +74,12 @@ it('syncs the whole context including restricted assignments and leaves other co
     $team = Team::create(['name' => 'Team A']);
     $first = projectContext(1);
     $second = projectContext(2);
-    $member = Role::findOrCreate('member', Team::class);
-    $lead = Role::findOrCreate('lead', Team::class);
-    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
-    $viewer = Role::findOrCreate('viewer', Project::class)->givePermissionTo('view');
+    $member = Role::findOrCreate('member', $team);
+    $lead = Role::findOrCreate('lead', $team);
+    $editor = Role::findOrCreate('editor', $first)->givePermissionTo('edit');
+    $viewer = Role::findOrCreate('viewer', $first)->givePermissionTo('view');
     $team->assignRole($editor, context: $first, onlyForRole: $lead);
-    $team->assignRole($editor, context: $second, onlyForRole: $member);
+    $team->assignRole(Role::findOrCreate('editor', $second)->givePermissionTo('edit'), context: $second, onlyForRole: $member);
     $actor->assignRole($member, context: $team);
 
     Pbac::setContext($first);
@@ -101,8 +101,8 @@ it('records the granting role and its holder in a team member’s decision trace
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team A']);
     $project = projectContext(1);
-    $member = Role::findOrCreate('member', Team::class);
-    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
+    $member = Role::findOrCreate('member', $team);
+    $editor = Role::findOrCreate('editor', $project)->givePermissionTo('edit');
     $actor->assignRole($member, context: $team);
     $team->assignRole($editor, context: $project);
     Pbac::setContext($project);
@@ -123,11 +123,11 @@ it('stops at direct team membership in cycles and never inherits global roles', 
     $team = Team::create(['name' => 'A']);
     $parent = Team::create(['name' => 'B']);
     $project = projectContext(1);
-    $member = Role::findOrCreate('member', Team::class);
-    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
+    $member = Role::findOrCreate('member', $team);
+    $editor = Role::findOrCreate('editor', $project)->givePermissionTo('edit');
     $support = Role::findOrCreate('support')->givePermissionTo('assist');
     $actor->assignRole($member, context: $team);
-    $team->assignRole($member, context: $parent)->assignRole($support, global: true);
+    $team->assignRole(Role::findOrCreate('member', $parent), context: $parent)->assignRole($support, global: true);
     $parent->assignRole($member, context: $team)->assignRole($editor, context: $project);
     Pbac::setContext($project);
 
@@ -141,8 +141,8 @@ it('invalidates a cached grant when its assignment is detached through the relat
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team A']);
     $project = projectContext(1);
-    $member = Role::findOrCreate('member', Team::class);
-    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
+    $member = Role::findOrCreate('member', $team);
+    $editor = Role::findOrCreate('editor', $project)->givePermissionTo('edit');
     $actor->assignRole($member, context: $team);
     $team->assignRole($editor, context: $project);
     Pbac::setContext($project);
@@ -154,7 +154,7 @@ it('invalidates a cached grant when its assignment is detached through the relat
 
 it('retains the compact context key across a migration round trip', function () {
     $migration = require __DIR__.'/../../database/migrations/0001_01_01_000006_add_role_inheritance.php';
-    $columns = ['role_id', 'model_type', 'model_id', 'context_id'];
+    $columns = ['role_id', 'model_type', 'model_id'];
     $table = config('pbac.table_names.model_has_roles');
     expect(Schema::hasIndex($table, [...$columns, 'only_for_role_id'], 'unique'))->toBeTrue();
 
@@ -168,8 +168,8 @@ it('revokes inherited access immediately when a team is deleted', function (bool
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team A']);
     $project = Project::create(['name' => 'Project']);
-    $member = Role::findOrCreate('member', Team::class);
-    $viewer = Role::findOrCreate('viewer', Project::class)->givePermissionTo('projects.read');
+    $member = Role::findOrCreate('member', $team);
+    $viewer = Role::findOrCreate('viewer', $project)->givePermissionTo('projects.read');
     $actor->assignRole($member, context: $team);
     $team->assignRole($viewer, context: $project);
     Pbac::setContext($project);
@@ -180,7 +180,9 @@ it('revokes inherited access immediately when a team is deleted', function (bool
     } else {
         $team->delete();
         expect($actor->roles()->count())->toBe(0)
-            ->and($team->roles()->count())->toBe(0);
+            ->and($team->roles()->count())->toBe(0)
+            ->and(Role::find($member->id))->toBeNull()
+            ->and(Role::find($viewer->id))->not->toBeNull();
     }
 
     expect($actor->can('projects.read'))->toBeFalse()
@@ -193,8 +195,8 @@ it('honours soft deletion and restoration before a team is permanently removed',
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = SoftDeletingTeam::create(['name' => 'Team A']);
     $project = Project::create(['name' => 'Project']);
-    $actor->assignRole(Role::findOrCreate('member', SoftDeletingTeam::class), context: $team);
-    $team->assignRole(Role::findOrCreate('viewer', Project::class)->givePermissionTo('read'), context: $project);
+    $actor->assignRole(Role::findOrCreate('member', $team), context: $team);
+    $team->assignRole(Role::findOrCreate('viewer', $project)->givePermissionTo('read'), context: $project);
     Pbac::setContext($project);
     expect($actor->can('read'))->toBeTrue();
 
@@ -213,13 +215,13 @@ it('uses the persisted holder and membership identities when a model has an unsa
     $second = Team::create(['name' => 'Second']);
     $firstId = $first->getKey();
     $project = Project::create(['name' => 'Project']);
-    $member = Role::findOrCreate('member', Team::class);
-    $viewer = Role::findOrCreate('viewer', Project::class)->givePermissionTo('view');
-    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
+    $member = Role::findOrCreate('member', $first);
+    $viewer = Role::findOrCreate('viewer', $project)->givePermissionTo('view');
+    $editor = Role::findOrCreate('editor', $project)->givePermissionTo('edit');
     $first->assignRole($viewer, context: $project);
     $second->assignRole($editor, context: $project);
     $actor->assignRole($member, context: $first);
-    $actor->assignRole($member, context: $second);
+    $actor->assignRole(Role::findOrCreate('member', $second), context: $second);
     $first->id = $second->getKey();
     Pbac::setContext($project);
 
@@ -242,8 +244,8 @@ it('retains the saved role, permission and context keys in assignment and grant 
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $project = Project::create(['name' => 'First']);
     $otherProject = Project::create(['name' => 'Second']);
-    $first = Role::findOrCreate('first', Project::class);
-    $second = Role::findOrCreate('second', Project::class);
+    $first = Role::findOrCreate('first', $project);
+    $second = Role::findOrCreate('second', $project);
     $permission = Permission::findOrCreate('read');
     $otherPermission = Permission::findOrCreate('edit');
     $firstProject = $project->fresh();

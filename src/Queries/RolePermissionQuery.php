@@ -163,12 +163,11 @@ final class RolePermissionQuery
 
         return $members->selectRaw('1')
             ->join("{$tableNames['roles']} as membership_roles", 'membership_roles.id', '=', "members.{$rolePivot}")
-            ->whereNotNull('model_roles.context_type')
+            ->whereNotNull('roles.context_type')
             ->where('members.model_type', $actor->getMorphClass())
             ->where("members.{$modelKey}", ModelIdentifier::persistedKey($actor))
-            ->whereColumn('members.context_type', 'membership_roles.context_type')
-            ->whereColumn('members.context_type', 'model_roles.model_type')
-            ->whereColumn(DB::raw("CAST({$key} AS {$cast})"), '=', 'members.context_id')
+            ->whereColumn('membership_roles.context_type', 'model_roles.model_type')
+            ->whereColumn(DB::raw("CAST({$key} AS {$cast})"), '=', 'membership_roles.context_id')
             ->where(function (QueryBuilder $restriction) use ($rolePivot): void {
                 $restriction->whereNull('model_roles.only_for_role_id')
                     ->orWhereColumn('model_roles.only_for_role_id', "members.{$rolePivot}");
@@ -179,13 +178,12 @@ final class RolePermissionQuery
     {
         $query->where(function (QueryBuilder $query) use ($context): void {
             $query->where(function (QueryBuilder $global): void {
-                $global->whereNull('roles.context_type')->whereNull('model_roles.context_type')->whereNull('model_roles.context_id');
+                $global->whereNull('roles.context_type')->whereNull('roles.context_id');
             });
             if ($context !== null) {
                 $query->orWhere(function (QueryBuilder $scoped) use ($context): void {
                     $scoped->where('roles.context_type', $context->type)
-                        ->whereColumn('model_roles.context_type', 'roles.context_type')
-                        ->where('model_roles.context_id', (string) $context->id);
+                        ->where('roles.context_id', (string) $context->id);
                 });
             }
         });

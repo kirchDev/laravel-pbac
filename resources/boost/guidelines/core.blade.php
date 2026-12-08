@@ -25,7 +25,7 @@ native `Gate` integration and a request-scoped decision cache. Everything is con
 
 ## Model contexts
 - Use `Pbac::inContext($project, fn () => $user->can('posts.update', $post))` for one block, or `Pbac::setContext($project)` for the request. Each change resets the decision cache.
-- Pass a context model when assigning a typed role, or use the active context. Pass `global: true` to mutate global assignments.
+- Create scoped roles with the persisted context model, for example `$roleModel::findOrCreate('editor', $project)`. Pass that context when assigning the role, or make it active. Pass `global: true` to mutate global assignments.
 - Implement `KirchDev\Pbac\Contracts\HasPbacContext` on records that have an owning context. Return that model from `pbacContext()`.
 
 ## Extending it

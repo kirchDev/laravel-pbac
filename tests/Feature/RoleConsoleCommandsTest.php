@@ -66,7 +66,7 @@ it('assigns and revokes a role through two-argument model wrappers', function ()
 
 it('assigns an context-specific role within the given project', function () {
     $user = pbacConsoleUser();
-    Role::findOrCreate('manager', Project::class);
+    Role::findOrCreate('manager', projectContext(7));
 
     $this->artisan('pbac:role:assign', [
         'identifier' => (string) $user->getKey(),
@@ -85,12 +85,12 @@ it('assigns and revokes an inherited role by membership restriction in the selec
     $team = Team::create(['name' => 'Editors']);
     $project = Project::create(['name' => 'Workspace']);
     $other = Project::create(['name' => 'Other']);
-    $editor = Role::findOrCreate('editor', Project::class);
-    $lead = Role::findOrCreate('lead', Team::class);
-    $member = Role::findOrCreate('member', Team::class);
+    $editor = Role::findOrCreate('editor', $project);
+    $lead = Role::findOrCreate('lead', $team);
+    $member = Role::findOrCreate('member', $team);
     $team->assignRole($editor, context: $project);
     $team->assignRole($editor, context: $project, onlyForRole: $member);
-    $team->assignRole($editor, context: $other, onlyForRole: $lead);
+    $team->assignRole(Role::findOrCreate('editor', $other), context: $other, onlyForRole: $lead);
     $options = [
         'identifier' => (string) $team->getKey(),
         'role' => 'editor',
@@ -100,7 +100,7 @@ it('assigns and revokes an inherited role by membership restriction in the selec
     ];
 
     $this->artisan('pbac:role:assign', $options + ['--only-for-role' => 'lead'])->assertSuccessful();
-    $assignments = fn () => $team->roles()->wherePivot('context_id', (string) $project->getKey());
+    $assignments = fn () => $team->roles()->where('context_id', (string) $project->getKey());
     expect($assignments()->count())->toBe(3)
         ->and($assignments()->wherePivot('only_for_role_id', $lead->getKey())->exists())->toBeTrue();
 
@@ -113,7 +113,7 @@ it('assigns and revokes an inherited role by membership restriction in the selec
 
     $this->artisan('pbac:role:revoke', $options)->assertSuccessful();
     expect($assignments()->count())->toBe(0)
-        ->and($team->roles()->wherePivot('context_id', (string) $other->getKey())->count())->toBe(1);
+        ->and($team->roles()->where('context_id', (string) $other->getKey())->count())->toBe(1);
 });
 
 it('refuses to act when neither scope flag is given ', function () {
@@ -257,7 +257,7 @@ it('refuses an ambiguous identifier lookup rather than picking the first match',
 
 it('fails cleanly when the role does not exist in the requested scope', function () {
     $user = pbacConsoleUser();
-    Role::findOrCreate('admin', Project::class);
+    Role::findOrCreate('admin', projectContext(7));
 
     $this->artisan('pbac:role:assign', [
         'identifier' => (string) $user->getKey(),
@@ -271,7 +271,7 @@ it('fails cleanly when the role does not exist in the requested scope', function
 it('prints the resulting role set with each role scope after assigning', function () {
     $user = pbacConsoleUser();
     Role::findOrCreate('admin');
-    Role::findOrCreate('manager', Project::class);
+    Role::findOrCreate('manager', projectContext(7));
     Pbac::inContext(projectContext(7), fn () => $user->assignRole('manager'));
 
     $exitCode = Artisan::call('pbac:role:assign', [
@@ -322,7 +322,7 @@ it('reports an empty role set once the last role is revoked', function () {
 it('revokes an context-specific role without touching the global one', function () {
     $user = pbacConsoleUser();
     Role::findOrCreate('manager');
-    Role::findOrCreate('manager', Project::class);
+    Role::findOrCreate('manager', projectContext(7));
     $user->assignRole('manager', global: true);
     Pbac::inContext(projectContext(7), fn () => $user->assignRole('manager'));
 

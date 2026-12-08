@@ -19,7 +19,7 @@ return new class extends Migration
         $role = config('pbac.column_names.role_pivot_key') ?: 'role_id';
         $model = config('pbac.column_names.model_morph_key', 'model_id');
 
-        $scope = $this->indexedOrganisationColumn($roles, 'roles_legacy_context_type_index') ?? $this->indexedOrganisationColumn($roles);
+        $scope = $this->relocatedScope($roles, 'context_type') ?? $this->relocatedScope($roles, 'context_id') ?? $this->indexedOrganisationColumn($roles);
         $this->ensureLegacyColumnCanBeRemoved($scope);
         if ($scope === null && $this->unindexedLegacyColumns($roles) !== []) {
             throw new RuntimeException('An earlier migration may have removed the organisation index. Publish pbac-organisation-upgrade, set legacyScopeColumn and legacyContextModel in its migration, then rerun migrate.');
@@ -32,44 +32,48 @@ return new class extends Migration
             throw new RuntimeException('Conflicting roles: '.implode(', ', $conflicts));
         }
 
+        // A pending old 005 may already have added the assignment columns. Only its empty
+        // intermediate shape can be discarded without replaying an obsolete conversion.
+        $oldPivot = ! Schema::hasIndex($assignments, 'model_has_roles_role_model_unique') && Schema::hasColumns($assignments, ['context_type', 'context_id']);
+        if ($oldPivot && DB::table($assignments)->useWritePdo()->whereNotNull('context_type')->orWhereNotNull('context_id')->exists()) {
+            throw new RuntimeException('Restore the 0.7 backup before upgrading previously converted role assignments.');
+        }
         if ($scope !== null) {
             $scope = $this->prepareLegacyRoleScope($roles, $scope);
         }
-        $this->prepareContextColumns($roles, $assignments, $role);
+        $this->addRoleContext($roles);
         $this->finishRoleScope($roles, $scope);
-        $this->installGlobalIndex($roles, ['name'], 'roles_global_name_unique');
+        $this->installGlobalNameIndex($roles);
         if (Schema::hasIndex($roles, 'roles_name_unique')) {
             Schema::table($roles, fn (Blueprint $table) => $table->dropUnique('roles_name_unique'));
         }
 
-        $keys = [$role, 'model_type', $model];
-        if (! Schema::hasIndex($assignments, 'model_has_roles_context_unique')) {
-            // The role ID already fixes the assignment's context type.
-            Schema::table($assignments, fn (Blueprint $table) => $table->unique([...$keys, 'context_id'], 'model_has_roles_context_unique'));
+        if ($oldPivot) {
+            Schema::table($assignments, fn (Blueprint $table) => $table->dropColumn(['context_type', 'context_id']));
         }
-        $this->installGlobalIndex($assignments, $keys, 'model_has_roles_global_unique');
+        if (! Schema::hasIndex($assignments, 'model_has_roles_role_model_unique')) {
+            Schema::table($assignments, fn (Blueprint $table) => $table->unique([$role, 'model_type', $model], 'model_has_roles_role_model_unique'));
+        }
     }
 
-    /** @param list<string> $keys */
-    private function installGlobalIndex(string $table, array $keys, string $global): void
+    private function installGlobalNameIndex(string $roles): void
     {
-        if (Schema::hasIndex($table, $global)) {
+        if (Schema::hasIndex($roles, 'roles_global_name_unique')) {
             return;
         }
 
         if (in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
             // MySQL has no filtered indexes. NULL makes scoped rows distinct in this index.
-            if (! Schema::hasColumn($table, 'pbac_global')) {
-                Schema::table($table, fn (Blueprint $blueprint) => $blueprint->boolean('pbac_global')->nullable()->virtualAs('CASE WHEN context_type IS NULL THEN 1 ELSE NULL END'));
+            if (! Schema::hasColumn($roles, 'pbac_global')) {
+                Schema::table($roles, fn (Blueprint $table) => $table->boolean('pbac_global')->nullable()->virtualAs('CASE WHEN context_type IS NULL THEN 1 ELSE NULL END'));
             }
-            Schema::table($table, fn (Blueprint $blueprint) => $blueprint->unique([...$keys, 'pbac_global'], $global));
+            Schema::table($roles, fn (Blueprint $table) => $table->unique(['name', 'pbac_global'], 'roles_global_name_unique'));
 
             return;
         }
 
         $grammar = DB::connection()->getQueryGrammar();
-        $columns = $grammar->columnize($keys);
-        DB::statement('CREATE UNIQUE INDEX '.$grammar->wrap($global).' ON '.$grammar->wrapTable($table)." ({$columns}) WHERE context_type IS NULL");
+        DB::statement('CREATE UNIQUE INDEX roles_global_name_unique ON '.$grammar->wrapTable($roles).' (name) WHERE context_type IS NULL');
     }
 
     public function down(): void

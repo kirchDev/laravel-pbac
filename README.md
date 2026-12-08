@@ -93,14 +93,14 @@ Gate::inspect('posts.update');  // ✅ Response with trace (if enabled)
 
 ## 🏢 Multi-tenant authorization
 
-A role belongs to one context type or is global. The assignment identifies the individual context model. The same role definition serves every project. Its context type is fixed at creation, even when the role has no assignments. Direct writes through `Role::query()->update()`, `upsert()` or `DB::table()` bypass this check, and an assignment whose context type no longer matches the role grants nothing. Create a new role if you need another type.
+A role is global or belongs to one persisted context model. The same role name can have different permissions in different projects. Each scoped role stores the model’s morph type and ID. Both are fixed at creation. Direct writes through `Role::query()->update()`, `upsert()` or `DB::table()` bypass the model check and can change the scope of every assignment of that role. Create a new role for another context.
 
 ```php
 use App\Models\Project;
 use KirchDev\Pbac\Facades\Pbac;
 
 $roles = config('pbac.models.role');
-$roles::findOrCreate('editor', Project::class)->givePermissionTo('posts.update');
+$roles::findOrCreate('editor', $project)->givePermissionTo('posts.update');
 $user->assignRole('editor', context: $project);
 
 Pbac::inContext($project, fn () => $user->can('posts.update', $post));
@@ -109,7 +109,7 @@ $user->syncRoles(['editor']); // replaces assignments in this project
 Pbac::setContext(null);
 ```
 
-Global roles contribute in every context. Use `global: true` to assign, remove or sync them. A context-specific operation looks up the role by name and context type. A mutation without a supplied or active context requires the global flag. Entering and leaving `inContext()` resets the decision cache and restores the previous context even when a callback throws.
+Global roles contribute in every context. Use `global: true` to assign, remove or sync them. A context-specific operation looks up the role by name within that exact context. A mutation without a supplied or active context requires the global flag. Entering and leaving `inContext()` resets the decision cache and restores the previous context even when a callback throws.
 
 A target model can implement `KirchDev\Pbac\Contracts\HasPbacContext` and return its owning model from `pbacContext(): ?Model`. When its owner differs from the active context, only global roles count. Models without this contract accept grants from the active context.
 
@@ -206,9 +206,9 @@ Laravel runs `Gate::before` callbacks in registration order. A callback register
 Any role a user holds directly in a team makes them a member. A team using `HasRoles` can hold roles in another context and pass them to its members.
 
 ```php
-$lead = $roles::findOrCreate('lead', Team::class);
-$viewer = $roles::findOrCreate('viewer', Project::class)->givePermissionTo('projects.view');
-$editor = $roles::findOrCreate('editor', Project::class)->givePermissionTo('projects.edit');
+$lead = $roles::findOrCreate('lead', $team);
+$viewer = $roles::findOrCreate('viewer', $project)->givePermissionTo('projects.view');
+$editor = $roles::findOrCreate('editor', $project)->givePermissionTo('projects.edit');
 
 $user->assignRole($lead, context: $team);
 $team->assignRole($viewer, context: $project);
@@ -331,15 +331,15 @@ Pbac::withUnredactedTrace(function () use ($user, $post) {
 
 ## 🧹 Cascade behaviour on delete
 
-| When you delete…                    | These rows go away automatically                                                        |
-| :---------------------------------- | :-------------------------------------------------------------------------------------- |
-| A `Role`                            | Permission grants, role assignments and assignments limited to it.                      |
-| A `Permission`                      | Role grants and policy links referencing it.                                            |
-| A `HasRoles` model through Eloquent | On hard deletion, its held assignments, memberships and policies scoped to its context. |
+| When you delete…                    | These rows go away automatically                                                            |
+| :---------------------------------- | :------------------------------------------------------------------------------------------ |
+| A `Role`                            | Permission grants, role assignments and assignments limited to it.                          |
+| A `Permission`                      | Role grants and policy links referencing it.                                                |
+| A `HasRoles` model through Eloquent | On hard deletion, its held assignments and the roles and policies belonging to its context. |
 
 Inherited access requires a live holder on each check, including after a soft or bulk deletion. Restoring a soft-deleted team restores access through its retained assignments. Policies scoped to a soft-deleted context are also retained for restoration.
 
-Bulk deletes, quiet deletes and raw SQL bypass Eloquent’s deletion callbacks. When hard-deleting holders this way, clean both sides of `model_has_roles` in the same transaction before reusing a model ID. Match the holder by `model_type` and the configured model key, and its members by `context_type` and `context_id`. Also delete rows from the configured `policies` table with that persisted context type and ID. Their permission links cascade. Apply the same cleanup to context models that do not use `HasRoles`. Capture audit records before deletion.
+Bulk deletes, quiet deletes and raw SQL bypass Eloquent’s deletion callbacks. When hard-deleting holders this way, remove its `model_has_roles` rows by `model_type` and the configured model key in the same transaction. Delete rows in the configured `roles` and `policies` tables with its persisted `context_type` and `context_id` before reusing its ID. Foreign keys remove their assignments and permission links. Apply the same cleanup to context models that do not use `HasRoles`. Capture audit records before deletion.
 
 In that transaction, also delete the holder’s row from `pbac_assignment_locks` (configurable via `pbac.table_names.assignment_locks`). Match its `holder` column to `hash('sha256', $morphType . "\0" . (string) $id)` using the holder’s morph class and persisted primary key.
 
@@ -374,9 +374,9 @@ A 0.7 database with organisation roles requires both publish tags.
 
 1. Back up the database, put role and permission writes on hold, and keep the existing table names and key configuration until the upgrade completes. Keep the four migrations already published by 0.7.
 2. Run `php artisan vendor:publish --tag=pbac-migrations` and `php artisan vendor:publish --tag=pbac-organisation-upgrade`. In the published `convert_organisation_roles_to_contexts` migration, set `$legacyContextModel` to your organisation model class. If you used a custom organisation foreign key, set `$legacyScopeColumn` to its name.
-3. Run `php artisan migrate`. If a previous attempt stopped and named `pbac-organisation-upgrade`, publish and configure that tag and rerun `migrate`. The conversion sorts before the pending context schema migration in either publication order. It compares permission IDs and target bindings for each group of same-name roles and lists all conflicts before writing. Reconcile conflicting role definitions and retry.
-4. Same-name organisation roles with identical grants merge under the **lowest existing ID**. Each assignment retains its organisation as its context. Global roles retain their IDs and permissions. If IDs 4 and 5 were organisation copies of `editor` and 9 was global, 4 and 9 survive. Update any role IDs stored by your application outside the package tables.
-5. Replace organisation resolver calls with `Pbac::setContext($model)` or `Pbac::inContext($model, $callback)`, update CLI invocations to use the context options above, and remove the old organisation configuration. Restoring merged roles and their identifiers requires the pre-upgrade backup.
+3. Run `php artisan migrate`. If a previous attempt stopped and named `pbac-organisation-upgrade`, publish and configure that tag and rerun `migrate`. The conversion sorts before the pending context schema migration in either publication order.
+4. Each organisation role keeps its original ID, grants and assignments. The conversion stores its organisation on the role. For example, two organisations’ `editor` roles with IDs 4 and 5 keep their distinct IDs and permissions, alongside the global `editor` with ID 9.
+5. Replace organisation resolver calls with `Pbac::setContext($model)` or `Pbac::inContext($model, $callback)`, update CLI invocations to use the context options above, and remove the old organisation configuration.
 
 On MySQL and MariaDB, the identity migration makes morph aliases, string keys and condition names case-sensitive. Role names retain their column collation. If your application has foreign keys into PBAC’s string role or permission IDs, coordinate their conversion with the published migration. Package-owned references are converted together.
 

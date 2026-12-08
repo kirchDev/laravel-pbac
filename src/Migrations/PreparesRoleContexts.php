@@ -67,7 +67,7 @@ trait PreparesRoleContexts
         foreach (Schema::getIndexes($roles) as $index) {
             if ($index['unique'] && (
                 ($index['name'] === 'roles_name_unique' && $index['columns'] === ['name'])
-                || ($index['name'] === 'roles_name_context_unique' && $index['columns'] === ['name', 'context_type'])
+                || ($index['name'] === 'roles_name_context_unique' && $index['columns'] === ['name', 'context_type', 'context_id'])
             )) {
                 return [];
             }
@@ -84,7 +84,7 @@ trait PreparesRoleContexts
             if (in_array($column, ['id', 'name', 'created_at', 'updated_at'], true)) {
                 continue;
             }
-            if ($beforeName || (! $this->sameColumn($column, 'context_type') && ! $this->sameColumn($column, 'pbac_global'))) {
+            if ($beforeName || (! $this->sameColumn($column, 'context_type') && ! $this->sameColumn($column, 'context_id') && ! $this->sameColumn($column, 'pbac_global'))) {
                 $candidates[] = $column;
             }
         }
@@ -103,45 +103,61 @@ trait PreparesRoleContexts
         return $names;
     }
 
-    private function prepareContextColumns(string $roles, string $assignments, string $role): void
+    private function addRoleContext(string $roles): void
     {
-        // A failed MySQL DDL operation may leave earlier schema changes committed.
-        // Each step also accepts an already-converted column or index on retry.
-        if (in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)
-            && ! Schema::hasIndex($assignments, 'model_has_roles_role_index')) {
-            Schema::table($assignments, fn (Blueprint $table) => $table->index($role, 'model_has_roles_role_index'));
-        }
-        if (Schema::hasIndex($assignments, 'model_has_roles_role_model_unique')) {
-            Schema::table($assignments, fn (Blueprint $table) => $table->dropUnique('model_has_roles_role_model_unique'));
+        $connection = DB::connection();
+        $table = $connection->getQueryGrammar()->wrapTable($roles);
+        $morphType = $connection instanceof SQLiteConnection ? 'VARCHAR' : 'VARCHAR(255)';
+        $contextId = 'VARCHAR(191)';
+        if ($connection instanceof MySqlConnection) {
+            if (! $connection->isMaria() && version_compare($connection->getServerVersion(), '8.0.17', '<')) {
+                $morphType = 'VARBINARY(1020)';
+                $contextId = 'VARBINARY(764)';
+            } else {
+                $collation = $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin';
+                $morphType .= ' COLLATE '.$collation;
+                $contextId .= ' COLLATE '.$collation;
+            }
         }
         if ($this->columnNamed($roles, 'context_type') === null) {
-            Schema::table($roles, fn (Blueprint $table) => $table->string('context_type')->nullable());
+            DB::statement("ALTER TABLE {$table} ADD COLUMN context_type {$morphType} NULL");
         }
-        if ($this->columnNamed($assignments, 'context_type') === null) {
-            Schema::table($assignments, fn (Blueprint $table) => $table->string('context_type')->nullable());
+        if ($this->columnNamed($roles, 'context_id') === null) {
+            // SQLite supports this cross-column check on ADD COLUMN; InnoDB requires a table check.
+            $check = ($connection instanceof SQLiteConnection ? '' : ', ADD').' CHECK ((context_type IS NULL) = (context_id IS NULL))';
+            DB::statement("ALTER TABLE {$table} ADD COLUMN context_id {$contextId} NULL{$check}");
         }
-        if ($this->columnNamed($assignments, 'context_id') === null) {
-            Schema::table($assignments, fn (Blueprint $table) => $table->string('context_id', 191)->nullable());
-        }
+    }
+
+    private function relocatedScope(string $roles, string $key): ?string
+    {
+        return $this->indexedOrganisationColumn($roles, "roles_legacy_{$key}_index");
     }
 
     private function prepareLegacyRoleScope(string $roles, string $scope): string
     {
-        if (! $this->sameColumn($scope, 'context_type')) {
+        $reserved = null;
+        foreach (['context_type', 'context_id'] as $name) {
+            if ($this->sameColumn($scope, $name)) {
+                $reserved = $name;
+                break;
+            }
+        }
+        if ($reserved === null) {
             // Restore the discovery index after an interrupted old 005 so retries still recognise the key.
-            if (! Schema::hasIndex($roles, 'roles_organisation_foreign_key_index') && ! Schema::hasIndex($roles, 'roles_legacy_context_type_index')) {
+            if ($this->indexedOrganisationColumn($roles) === null && $this->relocatedScope($roles, 'context_type') === null && $this->relocatedScope($roles, 'context_id') === null) {
                 Schema::table($roles, fn (Blueprint $table) => $table->index($scope, 'roles_organisation_foreign_key_index'));
             }
 
             return $scope;
         }
         // The index follows the rename, including when InnoDB commits it before an interruption.
-        if (! Schema::hasIndex($roles, 'roles_legacy_context_type_index')) {
-            Schema::table($roles, fn (Blueprint $table) => $table->index($scope, 'roles_legacy_context_type_index'));
+        if ($this->relocatedScope($roles, $reserved) === null) {
+            Schema::table($roles, fn (Blueprint $table) => $table->index($scope, "roles_legacy_{$reserved}_index"));
         }
-        $temporary = 'pbac_legacy_context_type';
+        $temporary = 'pbac_legacy_'.$reserved;
         for ($suffix = 1; $this->columnNamed($roles, $temporary) !== null; $suffix++) {
-            $temporary = 'pbac_legacy_context_type_'.$suffix;
+            $temporary = 'pbac_legacy_'.$reserved.'_'.$suffix;
         }
         Schema::table($roles, fn (Blueprint $table) => $table->renameColumn($scope, $temporary));
 
@@ -152,7 +168,7 @@ trait PreparesRoleContexts
     {
         // Keep evidence of the converted namespace before InnoDB commits the old key's removal.
         if (! Schema::hasIndex($roles, 'roles_name_context_unique')) {
-            Schema::table($roles, fn (Blueprint $table) => $table->unique(['name', 'context_type'], 'roles_name_context_unique'));
+            Schema::table($roles, fn (Blueprint $table) => $table->unique(['name', 'context_type', 'context_id'], 'roles_name_context_unique'));
         }
         if ($scope === null) {
             return;

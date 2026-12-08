@@ -16,7 +16,7 @@ it('evaluates a conditional grant against the current actor, permission, context
     $user = User::create(['name' => 'Alice', 'email' => 'alice@example.test']);
     $context = Project::create(['name' => 'Workspace']);
     $record = Project::create(['name' => 'Alice']);
-    $role = Role::findOrCreate('editor', Project::class)->givePermissionTo('projects.update', when: 'project-editor');
+    $role = Role::findOrCreate('editor', $context)->givePermissionTo('projects.update', when: 'project-editor');
     $user->assignRole($role, context: $context);
     Pbac::setContext($context);
 
@@ -140,8 +140,8 @@ it('checks an inherited conditional grant for the member and tolerates a failing
     $team = Team::create(['name' => 'Engineering']);
     $context = Project::create(['name' => 'Workspace']);
     $record = Project::create(['name' => 'Alice']);
-    $role = Role::findOrCreate('editor', Project::class)->givePermissionTo('projects.update', $record, when: 'project-editor');
-    $member = Role::findOrCreate('member', Team::class);
+    $role = Role::findOrCreate('editor', $context)->givePermissionTo('projects.update', $record, when: 'project-editor');
+    $member = Role::findOrCreate('member', $team);
     $actor->assignRole($member, context: $team);
     $team->assignRole($role, context: $context);
     Pbac::setContext($context);

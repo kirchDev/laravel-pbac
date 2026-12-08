@@ -424,7 +424,7 @@ it('preserves an application column between id and name on an unscoped installat
         }
         $this->artisan('migrate')->assertSuccessful();
         expect(DB::table('roles')->where('id', $role)->whereNull('context_type')->value('label'))->toBe('Editorial staff')
-            ->and(DB::table('model_has_roles')->where('role_id', $role)->whereNull('context_type')->whereNull('context_id')->count())->toBe(1);
+            ->and(DB::table('model_has_roles')->where('role_id', $role)->count())->toBe(1);
     } finally {
         removeTemporaryDirectory($database);
         $this->app->useDatabasePath($originalDatabase);
@@ -499,7 +499,7 @@ it('reaches the fresh schema through the published migrations and preserves lega
                 expect(pbacDatabaseSnapshot())->toBe($before);
             }
             // SQLite and InnoDB resolve either spelling to the same stored column.
-            $configuredKey = $interrupted && $key === 'Context_Type' && DB::getDriverName() !== 'pgsql' ? 'context_type' : $key;
+            $configuredKey = $interrupted && DB::getDriverName() !== 'pgsql' ? strtolower($key) : $key;
             configurePublishedOrganisationUpgrade($file, $configuredKey);
         }
         if ($retryRename) {
@@ -517,7 +517,7 @@ it('reaches the fresh schema through the published migrations and preserves lega
             expect(pbacDatabaseSnapshot())->toBe($before);
         }
         $this->artisan('migrate')->assertSuccessful();
-        if ($hasScopes && in_array(strtolower($key), ['context_type', 'pbac_global'], true)) {
+        if ($hasScopes && in_array(strtolower($key), ['context_type', 'context_id', 'pbac_global'], true)) {
             // A crash after the last DDL statement may leave the conversion pending.
             DB::table('migrations')->where('migration', basename($file, '.php'))->delete();
             $this->artisan('migrate')->assertSuccessful();
@@ -532,11 +532,11 @@ it('reaches the fresh schema through the published migrations and preserves lega
         }
         expect($schema())->toBe($expected);
         if ($legacy) {
-            expect(DB::table('model_has_roles')->where('role_id', 9)->whereNull('context_type')->whereNull('context_id')->count())->toBe(1);
+            expect(DB::table('model_has_roles')->where('role_id', 9)->count())->toBe(1);
         }
         if ($hasScopes) {
-            expect(DB::table('roles')->orderBy('id')->pluck('context_type', 'id')->all())->toBe([4 => Project::class, 9 => null])
-                ->and(DB::table('model_has_roles')->where('role_id', 4)->where('context_type', Project::class)->orderBy('context_id')->pluck('context_id')->all())->toBe($interrupted ? ['41'] : ['41', '42']);
+            expect(DB::table('roles')->orderBy('id')->pluck('context_type', 'id')->all())->toBe($interrupted ? [4 => Project::class, 9 => null] : [4 => Project::class, 5 => Project::class, 9 => null])
+                ->and(DB::table('roles')->where('context_type', Project::class)->orderBy('context_id')->pluck('context_id')->all())->toBe($interrupted ? ['41'] : ['41', '42']);
         }
     } finally {
         $this->travelBack();
@@ -547,7 +547,7 @@ it('reaches the fresh schema through the published migrations and preserves lega
 })->with(function () {
     yield 'fresh' => ['fresh'];
     foreach (['organisations disabled', 'empty organisation column', 'organisation roles', 'interrupted 005'] as $installation) {
-        foreach (['organisation_id', 'tenant_key', 'context_type', 'Context_Type'] as $key) {
+        foreach (['organisation_id', 'tenant_key', 'context_type', 'Context_Type', 'context_id', 'Context_Id'] as $key) {
             yield "{$installation} with {$key}" => [$installation, $key];
         }
     }

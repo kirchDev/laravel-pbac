@@ -19,7 +19,7 @@ it('authorizes global and context-specific roles through Laravel can', function 
     $superadmin = Role::findOrCreate('superadmin');
     $superadmin->givePermissionTo('support_panel.access');
 
-    $ownerA = Role::findOrCreate('owner', Project::class);
+    $ownerA = Role::findOrCreate('owner', projectContext(1));
     $ownerA->givePermissionTo('organisation.members.invite');
 
     $user->assignRole($superadmin, global: true);
@@ -57,8 +57,8 @@ it('matches target specific role permission grants by model morph type and prima
     $projectR = Project::query()->create(['name' => 'Project R']);
     $projectA = Project::query()->create(['name' => 'Project A']);
 
-    $member = Role::findOrCreate('member', Project::class);
-    $editor = Role::findOrCreate('editor_projects_e_and_r', Project::class);
+    $member = Role::findOrCreate('member', projectContext(1));
+    $editor = Role::findOrCreate('editor_projects_e_and_r', projectContext(1));
     $editor->givePermissionTo('projects.view', $projectE);
     $editor->givePermissionTo('projects.view', $projectR);
 
@@ -79,7 +79,7 @@ it('lets targetless grants apply broadly inside the active role context', functi
     $projectE = Project::query()->create(['name' => 'Project E']);
     $projectR = Project::query()->create(['name' => 'Project R']);
 
-    $owner = Role::findOrCreate('owner', Project::class);
+    $owner = Role::findOrCreate('owner', projectContext(1));
     $owner->givePermissionTo('projects.view');
 
     $user->assignRole($owner, context: projectContext(1));
@@ -103,7 +103,7 @@ it('falls back to normal Laravel gates for unmanaged abilities', function () {
 it('resets the request decision cache after role permission mutations', function () {
     $user = User::query()->create(['name' => 'User F', 'email' => 'f@example.com']);
     $project = Project::query()->create(['name' => 'Project F']);
-    $owner = Role::findOrCreate('owner', Project::class);
+    $owner = Role::findOrCreate('owner', projectContext(1));
 
     $user->assignRole($owner, context: projectContext(1));
     Pbac::setContext(projectContext(1));

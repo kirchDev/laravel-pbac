@@ -17,9 +17,9 @@ it('serializes competing replacements for the same holder even when their restri
 
     $team = Team::create(['name' => 'Team']);
     $project = Project::create(['name' => 'Project']);
-    $viewer = Role::findOrCreate('viewer', Project::class);
-    $lead = Role::findOrCreate('lead', Team::class);
-    $auditor = Role::findOrCreate('auditor', Team::class);
+    $viewer = Role::findOrCreate('viewer', $project);
+    $lead = Role::findOrCreate('lead', $team);
+    $auditor = Role::findOrCreate('auditor', $team);
     config(['database.connections.competitor' => array_diff_key(DB::connection()->getConfig(), ['name' => true])]);
     $competingTeam = Team::on('competitor')->findOrFail($team->getKey());
     expect($competingTeam->getConnection()->getPdo())->not->toBe($team->getConnection()->getPdo());
@@ -52,9 +52,9 @@ it('applies the whole assignment change or retries the outer transaction on an o
 
     $team = Team::create(['name' => 'Team']);
     $project = Project::create(['name' => 'Project']);
-    $viewer = Role::findOrCreate('viewer', Project::class);
-    $lead = Role::findOrCreate('lead', Team::class);
-    $auditor = Role::findOrCreate('auditor', Team::class);
+    $viewer = Role::findOrCreate('viewer', $project);
+    $lead = Role::findOrCreate('lead', $team);
+    $auditor = Role::findOrCreate('auditor', $team);
     config(['database.connections.competitor' => array_diff_key(DB::connection()->getConfig(), ['name' => true])]);
     $competingTeam = Team::on('competitor')->findOrFail($team->getKey());
     $other = $competingTeam->getConnection();

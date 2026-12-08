@@ -20,24 +20,14 @@ class RoleAssignment extends MorphPivot
 
     protected function getDeleteQuery()
     {
-        return parent::getDeleteQuery()->where($this->contextKeys());
+        return parent::getDeleteQuery()->where('only_for_role_id', $this->getRawOriginal('only_for_role_id'));
     }
 
     protected function setKeysForSelectQuery($query)
     {
         parent::setKeysForSelectQuery($query);
 
-        return $query->where($this->contextKeys());
-    }
-
-    /** @return array<string, mixed> */
-    private function contextKeys(): array
-    {
-        return [
-            'context_type' => $this->getRawOriginal('context_type'),
-            'context_id' => $this->getRawOriginal('context_id'),
-            'only_for_role_id' => $this->getRawOriginal('only_for_role_id'),
-        ];
+        return $query->where('only_for_role_id', $this->getRawOriginal('only_for_role_id'));
     }
 
     public function getTable(): string

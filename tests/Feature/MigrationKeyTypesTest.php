@@ -125,10 +125,10 @@ function expectKeysToAuthorize(string $modelType, string $targetType): void
     $otherProject = createWithKey($projects, $targetType, 54);
 
     $roles = config('pbac.models.role');
-    $member = $roles::findOrCreate('key-member', $teams);
-    $lead = $roles::findOrCreate('key-lead', $teams);
-    $viewer = $roles::findOrCreate('key-viewer', $projects)->givePermissionTo('key.view', $project);
-    $auditor = $roles::findOrCreate('key-auditor', $projects)->givePermissionTo('key.audit');
+    $member = $roles::findOrCreate('key-member', $team);
+    $lead = $roles::findOrCreate('key-lead', $team);
+    $viewer = $roles::findOrCreate('key-viewer', $project)->givePermissionTo('key.view', $project);
+    $auditor = $roles::findOrCreate('key-auditor', $project)->givePermissionTo('key.audit');
     $support = $roles::findOrCreate('key-support')->givePermissionTo('key.support');
 
     $user->assignRole($support, global: true)->assignRole($member, context: $team);
@@ -148,7 +148,7 @@ function expectKeysToAuthorize(string $modelType, string $targetType): void
 
 beforeEach(function () {
     $this->artisan('migrate:fresh')->run();
-    // On in Laravel's default SQLite config, and the merge relies on the cascades.
+    // On in Laravel's default SQLite config, and upgrades must preserve the references.
     Schema::enableForeignKeyConstraints();
 });
 
@@ -163,12 +163,12 @@ it('upgrades a 0.7 database', function (string $primary, string $model, string $
     configureKeyTypes($primary, $model, $target);
     installSchemaFrom07($model);
 
-    [$kept, $merged, $global, $permission] = array_map(fn (int $number) => keyOfType($primary, $number), [1, 2, 3, 4]);
+    [$firstId, $secondId, $global, $permission] = array_map(fn (int $number) => keyOfType($primary, $number), [1, 2, 3, 4]);
     $user = keyOfType($model, 5);
     $record = keyOfType($target, 6);
     $organisations = [keyOfType($model, 7), keyOfType($model, 8)];
     DB::table('permissions')->insert(['id' => $permission, 'name' => 'posts.update']);
-    foreach ([[$kept, $organisations[0]], [$merged, $organisations[1]], [$global, null]] as [$role, $organisation]) {
+    foreach ([[$firstId, $organisations[0]], [$secondId, $organisations[1]], [$global, null]] as [$role, $organisation]) {
         DB::table('roles')->insert(['id' => $role, 'name' => 'editor', 'organisation_id' => $organisation]);
         DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => User::class, 'model_id' => $user]);
         DB::table('role_has_permissions')->insert([
@@ -179,13 +179,10 @@ it('upgrades a 0.7 database', function (string $primary, string $model, string $
     upgradeFrom07();
 
     $assignments = DB::table('model_has_roles')->where(['model_type' => User::class, 'model_id' => $user]);
-    expect(DB::table('roles')->orderBy('id')->pluck('context_type', 'id')->all())->toBe([$kept => Project::class, $global => null])
-        ->and((clone $assignments)->where(['role_id' => $kept, 'context_type' => Project::class])->orderBy('context_id')->pluck('context_id')->all())
-        ->toBe(array_map(strval(...), $organisations))
-        ->and((clone $assignments)->where('role_id', $global)->whereNull('context_type')->whereNull('context_id')->count())->toBe(1)
-        ->and($assignments->count())->toBe(3)
-        ->and(DB::table('role_has_permissions')->where(['permission_id' => $permission, 'target_id' => $record])->orderBy('role_id')->pluck('role_id')->all())
-        ->toBe([$kept, $global])
+    expect(DB::table('roles')->orderBy('id')->pluck('context_type', 'id')->all())->toBe([$firstId => Project::class, $secondId => Project::class, $global => null])
+        ->and(DB::table('roles')->orderBy('id')->pluck('context_id')->all())->toBe([(string) $organisations[0], (string) $organisations[1], null])
+        ->and($assignments->orderBy('role_id')->pluck('role_id')->all())->toBe([$firstId, $secondId, $global])
+        ->and(DB::table('role_has_permissions')->where(['permission_id' => $permission, 'target_id' => $record])->orderBy('role_id')->pluck('role_id')->all())->toBe([$firstId, $secondId, $global])
         ->and(Schema::hasColumn('roles', 'organisation_id'))->toBeFalse();
     expectKeysToAuthorize($model, $target);
 })->with('key types');
@@ -210,11 +207,6 @@ function seedOrganisationRoles(string $first, string $second, int $secondPermiss
         ['role_id' => 4, 'permission_id' => 1],
         ['role_id' => 5, 'permission_id' => $secondPermission],
     ]);
-}
-
-function databaseIgnoresCase(): bool
-{
-    return in_array(DB::getDriverName(), ['mysql', 'mariadb'], true);
 }
 
 it('requires SQLite 3.35 only when removing an organisation column', function (bool $organisations, bool $convert) {
@@ -279,43 +271,18 @@ it('uses the writer for organisation migration schema checks and data reads', fu
         $connection->setReadPdo($original);
     }
     expect($replicaReads)->toBe(0)
-        ->and(DB::table('model_has_roles')->where('role_id', 4)->orderBy('context_id')->pluck('context_id')->all())->toBe(['1', '2'])
+        ->and(DB::table('roles')->orderBy('id')->pluck('context_id')->all())->toBe(['1', '2'])
         ->and(DB::table('role_has_permissions')->where('role_id', 4)->value('permission_id'))->toBe(1);
 });
 
-it('merges organisation roles whose names the database treats as equal', function () {
-    seedOrganisationRoles('Editor', 'editor', 1);
-
+it('preserves same-named organisation roles with different grants and holders', function (string $first, string $second) {
+    seedOrganisationRoles($first, $second, 2);
     upgradeFrom07();
 
-    $second = databaseIgnoresCase() ? 4 : 5;
-    expect(DB::table('roles')->orderBy('id')->pluck('name', 'id')->all())
-        ->toBe(databaseIgnoresCase() ? [4 => 'Editor'] : [4 => 'Editor', 5 => 'editor'])
-        ->and(DB::table('roles')->where('context_type', '!=', Project::class)->orWhereNull('context_type')->exists())->toBeFalse()
-        ->and(DB::table('model_has_roles')->orderBy('model_id')->get(['role_id', 'model_id', 'context_type', 'context_id'])->map(fn (object $row) => (array) $row)->all())
-        ->toBe([
-            ['role_id' => 4, 'model_id' => 10, 'context_type' => Project::class, 'context_id' => '1'],
-            ['role_id' => $second, 'model_id' => 20, 'context_type' => Project::class, 'context_id' => '2'],
-        ])
-        ->and(DB::table('role_has_permissions')->orderBy('role_id')->pluck('permission_id', 'role_id')->all())
-        ->toBe(databaseIgnoresCase() ? [4 => 1] : [4 => 1, 5 => 1]);
-});
-
-it('changes nothing when organisation roles the database treats as equal hold different permissions', function (string $first, string $second) {
-    seedOrganisationRoles($first, $second, 2);
-    $before = pbacDatabaseSnapshot();
-
-    if ($first !== $second && ! databaseIgnoresCase()) {
-        upgradeFrom07();
-        expect(DB::table('roles')->orderBy('id')->pluck('name', 'id')->all())->toBe([4 => $first, 5 => $second])
-            ->and(DB::table('role_has_permissions')->orderBy('role_id')->pluck('permission_id', 'role_id')->all())->toBe([4 => 1, 5 => 2]);
-
-        return;
-    }
-
-    expect(fn () => upgradeFrom07())->toThrow(RuntimeException::class, 'Conflicting roles: '.$first);
-    expect(pbacDatabaseSnapshot())->toBe($before)
-        ->and(Schema::hasColumn('roles', 'organisation_id'))->toBeTrue();
+    expect(DB::table('roles')->orderBy('id')->pluck('name', 'id')->all())->toBe([4 => $first, 5 => $second])
+        ->and(DB::table('roles')->where('context_type', Project::class)->orderBy('id')->pluck('context_id', 'id')->all())->toBe([4 => '1', 5 => '2'])
+        ->and(DB::table('model_has_roles')->orderBy('model_id')->pluck('role_id', 'model_id')->all())->toBe([10 => 4, 20 => 5])
+        ->and(DB::table('role_has_permissions')->orderBy('role_id')->pluck('permission_id', 'role_id')->all())->toBe([4 => 1, 5 => 2]);
 })->with([
     'same spelling' => ['editor', 'editor'],
     'different case' => ['Editor', 'editor'],

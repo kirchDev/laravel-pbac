@@ -17,7 +17,6 @@ return new class extends Migration
             config('pbac.column_names.role_pivot_key') ?: 'role_id',
             'model_type',
             config('pbac.column_names.model_morph_key', 'model_id'),
-            'context_id',
         ];
     }
 
@@ -30,8 +29,11 @@ return new class extends Migration
         $grammar = DB::connection()->getQueryGrammar();
         $columns = $this->assignmentColumns();
 
+        if (DB::connection() instanceof MySqlConnection && ! Schema::hasIndex($table, 'model_has_roles_role_index')) {
+            Schema::table($table, fn (Blueprint $blueprint) => $blueprint->index($columns[0], 'model_has_roles_role_index'));
+        }
         if ($driver === 'sqlite') {
-            // Inline REFERENCES avoids rebuilding the table and losing its filtered global index.
+            // Inline REFERENCES avoids rebuilding the table and needlessly rebuilding its foreign keys.
             $type = in_array($key, ['uuid', 'ulid'], true) ? 'varchar' : 'integer';
             DB::statement('ALTER TABLE '.$grammar->wrapTable($table)." ADD COLUMN only_for_role_id {$type} REFERENCES ".$grammar->wrapTable($roles).'(id) ON DELETE CASCADE');
         } elseif (! Schema::hasColumn($table, 'only_for_role_id')) {
@@ -77,8 +79,8 @@ return new class extends Migration
                     .' ('.$grammar->columnize($columns).') WHERE only_for_role_id IS NULL');
             }
         }
-        if (Schema::hasIndex($table, 'model_has_roles_context_unique')) {
-            Schema::table($table, fn (Blueprint $blueprint) => $blueprint->dropUnique('model_has_roles_context_unique'));
+        if (Schema::hasIndex($table, 'model_has_roles_role_model_unique')) {
+            Schema::table($table, fn (Blueprint $blueprint) => $blueprint->dropUnique('model_has_roles_role_model_unique'));
         }
     }
 
@@ -90,7 +92,7 @@ return new class extends Migration
         }
 
         $driver = DB::connection()->getDriverName();
-        Schema::table($table, fn (Blueprint $blueprint) => $blueprint->unique($this->assignmentColumns(), 'model_has_roles_context_unique'));
+        Schema::table($table, fn (Blueprint $blueprint) => $blueprint->unique($this->assignmentColumns(), 'model_has_roles_role_model_unique'));
         Schema::table($table, function (Blueprint $blueprint) use ($driver): void {
             $blueprint->dropIndex('model_has_roles_unrestricted_unique');
             $blueprint->dropUnique('model_has_roles_restricted_unique');

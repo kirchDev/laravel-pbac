@@ -81,7 +81,7 @@ $user->assignRole('editor', context: $project);
 $user->assignRole('support', global: true);
 ```
 
-- A typed role applies only to assignments in contexts of its type. A global role always counts.
+- Create a scoped role with `$roleModel::findOrCreate('editor', $project)`. It belongs to that project. Other projects may give their own editor roles different permissions. Global roles count in every context.
 - `Pbac::setContext($model)` sets the request context. `Pbac::inContext($model, $callback)` restores the previous context when the callback completes or throws.
 - A record implementing `KirchDev\Pbac\Contracts\HasPbacContext` returns its owning model from `pbacContext()`. Only global roles count when the owner differs from the active context.
 

@@ -7,7 +7,6 @@ namespace KirchDev\Pbac\Traits;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
-use Illuminate\Database\Query\Builder;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PolicyStore;
@@ -35,8 +34,10 @@ trait HasRoles
             $id = $model->getKeyForSaveQuery();
             $modelKey = config('pbac.column_names.model_morph_key', 'model_id');
             $model->getConnection()->table(config('pbac.table_names.model_has_roles', 'model_has_roles'))
-                ->where(fn (Builder $held) => $held->where('model_type', $type)->where($modelKey, $id))
-                ->orWhere(fn (Builder $members) => $members->where('context_type', $type)->where('context_id', (string) $id))
+                ->where('model_type', $type)->where($modelKey, $id)
+                ->delete();
+            $model->getConnection()->table(config('pbac.table_names.roles', 'roles'))
+                ->where('context_type', $type)->where('context_id', (string) $id)
                 ->delete();
             $model->getConnection()->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))
                 ->where('holder', self::assignmentLockKey($type, $id))->delete();
@@ -63,7 +64,7 @@ trait HasRoles
         $roleAssignmentModel = config('pbac.models.role_assignment', RoleAssignment::class);
 
         return ModelIdentifier::relationParent($this)->morphToMany($roleModel, 'model', $table, $modelMorphKey, $rolePivot)
-            ->using($roleAssignmentModel)->withPivot('context_type', 'context_id', 'only_for_role_id');
+            ->using($roleAssignmentModel)->withPivot('only_for_role_id');
     }
 
     /**
@@ -84,8 +85,7 @@ trait HasRoles
         return $this->withLockedRoleAssignments(function () use ($roles): void {
             [$roles, $scope, $restriction] = $this->assignmentArguments($roles);
             $keys = $this->resolveRoleKeys($roles, $scope);
-            $relation = $this->rolesIn($scope)->wherePivot('only_for_role_id', $restriction);
-            $this->applyRoleAssignments($relation, [(string) $restriction => array_fill_keys($keys, true)], false);
+            $this->applyRoleAssignments($scope, [(string) $restriction => array_fill_keys($keys, true)], false);
         });
     }
 
@@ -98,7 +98,7 @@ trait HasRoles
     {
         return $this->withLockedRoleAssignments(function () use ($roles): void {
             [$roles, $scope, $restriction] = $this->assignmentArguments($roles);
-            $relation = $this->rolesIn($scope);
+            $relation = $this->roles();
             $query = $relation->newPivotQuery()->whereIn($relation->getRelatedPivotKeyName(), $this->resolveRoleKeys($roles, $scope));
             if ($restriction !== null) {
                 $query->where('only_for_role_id', $restriction);
@@ -123,20 +123,26 @@ trait HasRoles
                 $key = $this->resolveRoleKeys([$role], $scope)[0];
                 $groups[(string) $restriction][$key] = true;
             }
-            $this->applyRoleAssignments($this->rolesIn($scope), $groups, true);
+            $this->applyRoleAssignments($scope, $groups, true);
         });
     }
 
     /**
-     * @param  MorphToMany<TRoleModel, $this, TRoleAssignmentModel, 'pivot'>  $relation
      * @param  array<int|string, array<int|string, true>>  $wanted
      */
-    private function applyRoleAssignments(MorphToMany $relation, array $wanted, bool $replace): void
+    private function applyRoleAssignments(?ModelIdentifier $scope, array $wanted, bool $replace): void
     {
+        $relation = $this->roles();
         $changed = false;
         $rolePivot = $relation->getRelatedPivotKeyName();
         // Locking reads also see the last committed replacement inside an outer MySQL repeatable-read transaction.
-        foreach ($relation->newPivotQuery()->lockForUpdate()->get() as $row) {
+        $roles = $relation->getRelated();
+        $pivotTable = $relation->getTable();
+        $query = $relation->newPivotQuery()
+            ->join($roles->getTable(), $roles->getQualifiedKeyName(), '=', $pivotTable.'.'.$rolePivot)
+            ->where($roles->qualifyColumn('context_type'), $scope?->type)
+            ->where($roles->qualifyColumn('context_id'), $scope === null ? null : (string) $scope->id);
+        foreach ($query->lockForUpdate()->get([$pivotTable.'.*']) as $row) {
             $restriction = (string) $row->only_for_role_id;
             if (isset($wanted[$restriction][$row->{$rolePivot}])) {
                 unset($wanted[$restriction][$row->{$rolePivot}]);
@@ -254,16 +260,6 @@ trait HasRoles
         return ModelIdentifier::fromModel($context);
     }
 
-    /** @return MorphToMany<TRoleModel, $this, TRoleAssignmentModel, 'pivot'> */
-    private function rolesIn(?ModelIdentifier $context): MorphToMany
-    {
-        $roles = $this->roles();
-
-        return $context === null
-            ? $roles->wherePivotNull('context_type')->wherePivotNull('context_id')
-            : $roles->withPivotValue(['context_type' => $context->type, 'context_id' => (string) $context->id]);
-    }
-
     /**
      * @param  iterable<Role|string|int>  $roles
      * @return list<int|string>
@@ -273,13 +269,14 @@ trait HasRoles
         $model = $this->roles()->getRelated();
         $keys = [];
         foreach ($roles as $role) {
-            $query = $model->newQuery()->where('context_type', $scope?->type);
+            $query = $model->newQuery()->where('context_type', $scope?->type)
+                ->where('context_id', $scope === null ? null : (string) $scope->id);
             if ($role instanceof Role || is_int($role)) {
                 $found = $query->whereKey($role instanceof Role ? ModelIdentifier::persistedKey($role) : $role)->firstOrFail();
             } else {
                 $found = $query->where('name', $role)->first();
                 if ($found === null) {
-                    throw new InvalidArgumentException("Role [{$role}] not found in the selected context type.");
+                    throw new InvalidArgumentException("Role [{$role}] not found in the selected context.");
                 }
             }
             $keys[] = $found->getKey();

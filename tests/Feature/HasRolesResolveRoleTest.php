@@ -5,7 +5,6 @@ declare(strict_types=1);
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Role;
-use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
 it('requires the global flag to target a global role without an active context', function () {
@@ -47,13 +46,13 @@ it('refuses to silently fall back to a global role when an model scope is active
     Pbac::setContext(projectContext(7));
 
     expect(fn () => $user->assignRole('superadmin'))
-        ->toThrow(InvalidArgumentException::class, 'Role [superadmin] not found in the selected context type.');
+        ->toThrow(InvalidArgumentException::class, 'Role [superadmin] not found in the selected context.');
 });
 
 it('resolves the context-specific row when a global row with the same name also exists', function () {
     $user = User::query()->create(['name' => 'E', 'email' => 'e@example.com']);
     $global = Role::findOrCreate('editor'); // global
-    $orgRole = Role::findOrCreate('editor', Project::class);
+    $orgRole = Role::findOrCreate('editor', projectContext(1));
 
     Pbac::setContext(projectContext(1));
     $user->assignRole('editor');
@@ -64,12 +63,12 @@ it('resolves the context-specific row when a global row with the same name also 
 
 it('does not bleed a role from another context type', function () {
     $user = User::query()->create(['name' => 'F', 'email' => 'f@example.com']);
-    Role::findOrCreate('owner', User::class);
+    Role::findOrCreate('owner', $user);
 
     Pbac::setContext(projectContext(2));
 
     expect(fn () => $user->assignRole('owner'))
-        ->toThrow(InvalidArgumentException::class, 'Role [owner] not found in the selected context type.');
+        ->toThrow(InvalidArgumentException::class, 'Role [owner] not found in the selected context.');
 });
 
 it('keeps the ModelNotFoundException when looking up by integer key', function () {

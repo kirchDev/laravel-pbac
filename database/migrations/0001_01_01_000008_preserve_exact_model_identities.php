@@ -30,9 +30,9 @@ return new class extends Migration
         $model = config('pbac.column_names.model_morph_key', 'model_id');
         $target = config('pbac.column_names.target_morph_key', 'target_id');
         $identifiers = [
-            $roles => ['id', 'context_type'],
+            $roles => ['id', 'context_type', 'context_id'],
             $permissions => ['id'],
-            $assignments => [$role, 'model_type', $model, 'context_type', 'context_id', 'only_for_role_id'],
+            $assignments => [$role, 'model_type', $model, 'only_for_role_id'],
             $grants => [$role, $permission, 'target_type', $target, 'condition'],
         ];
 

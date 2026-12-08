@@ -90,8 +90,8 @@ abstract class RoleCommand extends Command
         foreach ($roles as $role) {
             $name = (string) $role->getAttribute('name');
 
-            $pivot = $role->getRelation('pivot');
-            $rows[] = [$name, $pivot->context_type === null ? 'global' : $pivot->context_type.':'.$pivot->context_id];
+            $type = $role->getAttribute('context_type');
+            $rows[] = [$name, $type === null ? 'global' : $type.':'.$role->getAttribute('context_id')];
         }
 
         $this->table(['Role', 'Scope'], $rows);

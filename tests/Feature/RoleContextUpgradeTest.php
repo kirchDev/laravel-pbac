@@ -52,76 +52,15 @@ function legacyRoleContextMigration(): object
     return $migration;
 }
 
-it('keeps global role ids and the lowest matching typed role id when upgrading', function () {
-    $migration = legacyRoleContextMigration();
-    $migration->up();
-    $migration->up();
-
-    expect(DB::table('legacy_roles')->orderBy('id')->pluck('id')->all())->toBe([4, 9])
-        ->and(DB::table('legacy_assignments')->where('role_id', 4)->where('context_type', Project::class)->orderBy('context_id')->pluck('context_id')->all())->toBe(['1', '2'])
-        ->and(DB::table('legacy_assignments')->where('role_id', 9)->whereNull('context_type')->whereNull('context_id')->exists())->toBeTrue()
-        ->and(Schema::hasColumn('legacy_roles', 'tenant_key'))->toBeFalse();
-});
-
-it('reports every conflicting role before writing any data or schema', function () {
+it('keeps every role id, assignment and grant when upgrading custom tables', function () {
     $migration = legacyRoleContextMigration();
     DB::table('legacy_grants')->where('role_id', 5)->update(['target_type' => 'document', 'target_id' => 42]);
-    DB::table('legacy_roles')->insert([
-        ['id' => 11, 'name' => 'reader', 'tenant_key' => 1],
-        ['id' => 12, 'name' => 'reader', 'tenant_key' => 2],
-    ]);
-    DB::table('legacy_grants')->insert(['role_id' => 12, 'permission_id' => 9]);
-    try {
-        $migration->up();
-        $this->fail('The conflicting upgrade completed.');
-    } catch (RuntimeException $error) {
-        expect($error->getMessage())->toContain('editor', 'reader');
-    }
-    expect(Schema::hasColumn('legacy_roles', 'context_type'))->toBeFalse()
-        ->and(DB::table('legacy_roles')->count())->toBe(5)
-        ->and(DB::table('legacy_assignments')->pluck('role_id')->sort()->values()->all())->toBe([4, 5, 9]);
-});
-
-it('plans the upgrade using the role name column collation', function () {
-    if (DB::getDriverName() !== 'sqlite') {
-        $this->markTestSkipped('This fixture uses SQLite NOCASE.');
-    }
-    $migration = legacyRoleContextMigration();
-    Schema::table('legacy_roles', fn (Blueprint $table) => $table->string('name')->collation('NOCASE')->change());
-    DB::table('legacy_roles')->where('id', 5)->update(['name' => 'Editor']);
-    DB::table('legacy_grants')->where('role_id', 5)->update(['permission_id' => 91]);
-    expect(fn () => $migration->up())->toThrow(RuntimeException::class, 'Conflicting roles: editor');
-    expect(Schema::hasColumn('legacy_roles', 'tenant_key'))->toBeTrue();
-    DB::table('legacy_grants')->where('role_id', 5)->update(['permission_id' => 3]);
+    $grants = DB::table('legacy_grants')->orderBy('role_id')->get()->toArray();
     $migration->up();
-    expect(DB::table('legacy_roles')->orderBy('id')->pluck('id')->all())->toBe([4, 9]);
-});
-
-it('compares exact target identities and conditions when checking legacy grants', function () {
-    $migration = legacyRoleContextMigration();
-    Schema::table('legacy_grants', fn (Blueprint $table) => $table->string('condition')->nullable());
-    DB::table('legacy_grants')->where('role_id', 4)->update(['condition' => 'owns-record']);
-    expect(fn () => $migration->up())->toThrow(RuntimeException::class, 'Conflicting roles: editor');
-    expect(Schema::hasColumn('legacy_roles', 'tenant_key'))->toBeTrue();
-});
-
-it('merges legacy roles whose foreign keys reference different spellings of the same permission', function () {
-    if (! in_array(DB::getDriverName(), ['mysql', 'mariadb', 'sqlite'], true)) {
-        $this->markTestSkipped('Exercises a case-insensitive legacy permission key.');
-    }
-    $migration = legacyRoleContextMigration();
-    config(['pbac.table_names.permissions' => 'legacy_permissions']);
-    Schema::create('legacy_permissions', function (Blueprint $table) {
-        $key = $table->string('id', 36)->primary();
-        if (DB::getDriverName() === 'sqlite') {
-            $key->collation('NOCASE');
-        }
-    });
-    $permission = 'aaaa0000-0000-4000-8000-000000000001';
-    DB::table('legacy_permissions')->insert(['id' => $permission]);
-    Schema::table('legacy_grants', fn (Blueprint $table) => $table->string('permission_id', 36)->change());
-    DB::table('legacy_grants')->update(['permission_id' => $permission]);
-    DB::table('legacy_grants')->where('role_id', 5)->update(['permission_id' => strtoupper($permission)]);
     $migration->up();
-    expect(DB::table('legacy_roles')->orderBy('id')->pluck('id')->all())->toBe([4, 9]);
+
+    expect(DB::table('legacy_roles')->orderBy('id')->pluck('context_id', 'id')->all())->toBe([4 => '1', 5 => '2', 9 => null])
+        ->and(DB::table('legacy_assignments')->orderBy('role_id')->pluck('role_id')->all())->toBe([4, 5, 9])
+        ->and(DB::table('legacy_grants')->orderBy('role_id')->get()->toArray())->toEqual($grants)
+        ->and(Schema::hasColumn('legacy_roles', 'tenant_key'))->toBeFalse();
 });
