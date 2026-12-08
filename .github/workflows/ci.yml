@@ -35,7 +35,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: kirchDev/workflows/.github/workflows/_ci-laravel.yml@c105969409177076ae96a26c30588f6adf52db7c # kirchDev/workflows#124
+    uses: kirchDev/workflows/.github/workflows/_ci-laravel.yml@debf50d0adad4eddb0cfa9097cb68f7d3bdfa650 # v0.23.0
     with:
       php-versions: '["8.4", "8.5"]'
       laravel-versions: '["13.*"]'
