@@ -87,7 +87,7 @@ final class PbacAuthorizer implements Authorizer
 
     private function rolePermissionAllows(Model $actor, Model $permission, ?ModelIdentifier $target, ?Model $context, DecisionTrace $trace): bool
     {
-        $allowed = $this->rolePermissionQuery->actorHasPermission($actor, $permission, $target, includeContext: $context !== null);
+        $allowed = $this->rolePermissionQuery->actorHasPermission($actor, $permission, $target, includeContext: $context !== null, trace: $trace);
 
         $trace->add('role_permission_query', [
             'allowed' => $allowed,

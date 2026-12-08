@@ -100,11 +100,17 @@ abstract class TestCase extends OrchestraTestCase
     {
         Schema::dropIfExists('users');
         Schema::dropIfExists('projects');
+        Schema::dropIfExists('teams');
 
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->string('name');
             $table->string('email')->unique();
+        });
+
+        Schema::create('teams', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
         });
 
         Schema::create('projects', function (Blueprint $table) {

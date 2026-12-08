@@ -35,7 +35,7 @@ trait HasRoles
         $roleAssignmentModel = config('pbac.models.role_assignment', RoleAssignment::class);
 
         return $this->morphToMany($roleModel, 'model', $table, $modelMorphKey, $rolePivot)
-            ->using($roleAssignmentModel)->withPivot('context_type', 'context_id');
+            ->using($roleAssignmentModel)->withPivot('context_type', 'context_id', 'only_for_role_id');
     }
 
     /**
@@ -46,39 +46,56 @@ trait HasRoles
         return app(RolePermissionQuery::class)->untargetedPermissionNamesFor($this);
     }
 
-    public function assignRole(Role|string|int $role, bool $global = false, ?Model $context = null): static
+    public function assignRole(Role|string|int $role, bool $global = false, ?Model $context = null, Role|string|int|null $onlyForRole = null): static
     {
-        return $this->assignRoles($role, global: $global, context: $context);
+        return $this->assignRoles($role, global: $global, context: $context, onlyForRole: $onlyForRole);
     }
 
     public function assignRoles(Model|string|int|bool|null ...$roles): static
     {
-        [$roles, $context] = $this->assignmentArguments($roles);
-        $this->rolesIn($context)->syncWithoutDetachingOrFail($this->resolveRoleKeys($roles, $context));
+        [$roles, $context, $restriction] = $this->assignmentArguments($roles);
+        $this->assignmentsFor($context, $restriction)->syncWithoutDetachingOrFail($this->resolveRoleKeys($roles, $context));
         $this->resetPbacDecisionCache();
 
         return $this;
     }
 
-    public function removeRole(Role|string|int $role, bool $global = false, ?Model $context = null): static
+    public function removeRole(Role|string|int $role, bool $global = false, ?Model $context = null, Role|string|int|null $onlyForRole = null): static
     {
-        return $this->removeRoles($role, global: $global, context: $context);
+        return $this->removeRoles($role, global: $global, context: $context, onlyForRole: $onlyForRole);
     }
 
     public function removeRoles(Model|string|int|bool|null ...$roles): static
     {
-        [$roles, $context] = $this->assignmentArguments($roles);
-        $this->rolesIn($context)->detachOrFail($this->resolveRoleKeys($roles, $context));
+        [$roles, $context, $restriction] = $this->assignmentArguments($roles);
+        $assignments = $this->rolesIn($context);
+        if ($restriction !== null) {
+            $assignments->wherePivot('only_for_role_id', $restriction);
+        }
+        $assignments->detachOrFail($this->resolveRoleKeys($roles, $context));
         $this->resetPbacDecisionCache();
 
         return $this;
     }
 
-    /** @param iterable<Role|string|int> $roles */
+    /** @param iterable<Role|string|int|array{role: Role|string|int, onlyForRole: Role|string|int}> $roles */
     public function syncRoles(iterable $roles, bool $global = false, ?Model $context = null): static
     {
         $scope = $this->assignmentContext($global, $context);
-        $this->rolesIn($scope)->syncOrFail($this->resolveRoleKeys($roles, $scope));
+        $this->getConnection()->transaction(function () use ($scope, $roles): void {
+            $groups = [];
+            foreach ($this->rolesIn($scope)->newPivotQuery()->distinct()->pluck('only_for_role_id') as $restriction) {
+                $groups[(string) $restriction] = [];
+            }
+            foreach ($roles as $entry) {
+                $restriction = is_array($entry) ? $this->restrictionKey($entry['onlyForRole'], $scope) : null;
+                $role = is_array($entry) ? $entry['role'] : $entry;
+                $groups[(string) $restriction][] = $this->resolveRoleKeys([$role], $scope)[0];
+            }
+            foreach ($groups as $restriction => $keys) {
+                $this->assignmentsFor($scope, $restriction === '' ? null : $restriction)->sync($keys);
+            }
+        });
         $this->resetPbacDecisionCache();
 
         return $this;
@@ -93,18 +110,19 @@ trait HasRoles
             return false;
         }
 
-        return $this->rolesIn($scope)->whereKey($keys)->exists();
+        return app(RolePermissionQuery::class)->actorHasRole($this, $keys[0], $scope);
     }
 
     /**
      * @param  array<int|string,Model|string|int|bool|null>  $roles
-     * @return array{list<Role|string|int>, ?ModelIdentifier}
+     * @return array{list<Role|string|int>, ?ModelIdentifier, int|string|null}
      */
     private function assignmentArguments(array $roles): array
     {
         $context = $roles['context'] ?? null;
         $global = $roles['global'] ?? false;
-        unset($roles['global'], $roles['context']);
+        $onlyForRole = $roles['onlyForRole'] ?? null;
+        unset($roles['global'], $roles['context'], $roles['onlyForRole']);
         if (! is_bool($global) || ($context !== null && ! $context instanceof Model)) {
             throw new InvalidArgumentException('Expected a boolean global flag and a model context.');
         }
@@ -117,7 +135,24 @@ trait HasRoles
         /** @var list<Role|string|int> $list */
         $list = array_values($roles);
 
-        return [$list, $this->assignmentContext($global, $context)];
+        $scope = $this->assignmentContext($global, $context);
+        if ($onlyForRole !== null && ! $onlyForRole instanceof Role && ! is_int($onlyForRole) && ! is_string($onlyForRole)) {
+            throw new InvalidArgumentException('Expected a membership role, name or key.');
+        }
+
+        return [$list, $scope, $this->restrictionKey($onlyForRole, $scope)];
+    }
+
+    private function restrictionKey(Role|string|int|null $onlyForRole, ?ModelIdentifier $scope): int|string|null
+    {
+        if ($onlyForRole === null) {
+            return null;
+        }
+        if ($scope === null) {
+            throw new InvalidArgumentException('A membership restriction requires a context.');
+        }
+
+        return $this->resolveRoleKeys([$onlyForRole], ModelIdentifier::fromModel($this))[0];
     }
 
     private function assignmentContext(bool $global, ?Model $context): ?ModelIdentifier
@@ -136,6 +171,16 @@ trait HasRoles
         }
 
         return ModelIdentifier::fromModel($context);
+    }
+
+    /** @return MorphToMany<TRoleModel, $this, TRoleAssignmentModel, 'pivot'> */
+    private function assignmentsFor(?ModelIdentifier $context, int|string|null $restriction): MorphToMany
+    {
+        $assignments = $this->rolesIn($context);
+
+        return $restriction === null
+            ? $assignments->wherePivotNull('only_for_role_id')
+            : $assignments->withPivotValue('only_for_role_id', $restriction);
     }
 
     /** @return MorphToMany<TRoleModel, $this, TRoleAssignmentModel, 'pivot'> */

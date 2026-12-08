@@ -6,7 +6,9 @@ namespace KirchDev\Pbac\Queries;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Query\Grammars\MySqlGrammar;
 use Illuminate\Support\Facades\DB;
+use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Support\ModelIdentifier;
 
@@ -16,7 +18,7 @@ final class RolePermissionQuery
         private readonly PbacManager $manager,
     ) {}
 
-    public function actorHasPermission(Model $actor, Model $permission, ?ModelIdentifier $target = null, bool $includeContext = true): bool
+    public function actorHasPermission(Model $actor, Model $permission, ?ModelIdentifier $target = null, bool $includeContext = true, ?DecisionTrace $trace = null): bool
     {
         $permissionPivot = $this->permissionPivotKey();
         $query = $this->actorRolePermissionQuery($actor, $includeContext)
@@ -24,7 +26,13 @@ final class RolePermissionQuery
 
         $this->whereTargetMatches($query, $target);
 
-        return $query->exists();
+        $grant = $query->first(['roles.id as role_id', 'roles.name as role', 'model_roles.model_type as holder_type', 'model_roles.'.$this->modelMorphKey().' as holder_id']);
+        if ($grant === null) {
+            return false;
+        }
+        $trace?->add('role_permission_grant', (array) $grant);
+
+        return true;
     }
 
     /**
@@ -57,31 +65,76 @@ final class RolePermissionQuery
     {
         $tableNames = $this->tableNames();
         $rolePivot = $this->rolePivotKey();
-        $modelMorphKey = $this->modelMorphKey();
+        $context = $includeContext ? $this->manager->currentContext() : null;
 
-        $query = DB::table("{$tableNames['model_has_roles']} as model_roles")
-            ->join("{$tableNames['roles']} as roles", "model_roles.{$rolePivot}", '=', 'roles.id')
-            ->join("{$tableNames['role_has_permissions']} as role_permissions", 'roles.id', '=', "role_permissions.{$rolePivot}")
-            ->where('model_roles.model_type', $actor->getMorphClass())
-            ->where("model_roles.{$modelMorphKey}", $actor->getKey());
-
-        $this->whereAssignmentMatchesContext($query, $includeContext);
-
-        return $query;
+        return $this->actorAssignments($actor, $context === null ? null : ModelIdentifier::fromModel($context))
+            ->join("{$tableNames['role_has_permissions']} as role_permissions", 'roles.id', '=', "role_permissions.{$rolePivot}");
     }
 
-    private function whereAssignmentMatchesContext(QueryBuilder $query, bool $includeContext): void
+    public function actorHasRole(Model $actor, int|string $role, ?ModelIdentifier $context): bool
     {
-        $context = $includeContext ? $this->manager->currentContext() : null;
+        return $this->actorAssignments($actor, $context)->where('roles.id', $role)->exists();
+    }
+
+    private function actorAssignments(Model $actor, ?ModelIdentifier $context): QueryBuilder
+    {
+        $tableNames = $this->tableNames();
+        $rolePivot = $this->rolePivotKey();
+        $modelKey = $this->modelMorphKey();
+        $query = DB::table("{$tableNames['model_has_roles']} as model_roles")
+            ->join("{$tableNames['roles']} as roles", "model_roles.{$rolePivot}", '=', 'roles.id');
+
+        $this->whereAssignmentMatchesContext($query, $context);
+
+        return $query->where(function (QueryBuilder $holders) use ($actor, $context, $modelKey): void {
+            $holders->where(function (QueryBuilder $direct) use ($actor, $modelKey): void {
+                $direct->where('model_roles.model_type', $actor->getMorphClass())
+                    ->where("model_roles.{$modelKey}", $actor->getKey());
+            });
+
+            if ($context !== null) {
+                $holders->orWhereExists($this->directMembershipsInHolder($actor));
+            }
+        });
+    }
+
+    private function directMembershipsInHolder(Model $actor): QueryBuilder
+    {
+        $tableNames = $this->tableNames();
+        $rolePivot = $this->rolePivotKey();
+        $modelKey = $this->modelMorphKey();
+        $members = DB::table("{$tableNames['model_has_roles']} as members");
+
+        // Context identifiers are strings even when the holder uses integer or UUID keys.
+        /** @var literal-string $key Grammar-quoted identifier from package configuration. */
+        $key = $members->getGrammar()->wrap("model_roles.{$modelKey}");
+        $cast = $members->getGrammar() instanceof MySqlGrammar ? 'CHAR' : 'VARCHAR(191)';
+
+        return $members->selectRaw('1')
+            ->join("{$tableNames['roles']} as membership_roles", 'membership_roles.id', '=', "members.{$rolePivot}")
+            ->whereNotNull('model_roles.context_type')
+            ->where('members.model_type', $actor->getMorphClass())
+            ->where("members.{$modelKey}", $actor->getKey())
+            ->whereColumn('members.context_type', 'membership_roles.context_type')
+            ->whereColumn('members.context_type', 'model_roles.model_type')
+            ->whereColumn(DB::raw("CAST({$key} AS {$cast})"), '=', 'members.context_id')
+            ->where(function (QueryBuilder $restriction) use ($rolePivot): void {
+                $restriction->whereNull('model_roles.only_for_role_id')
+                    ->orWhereColumn('model_roles.only_for_role_id', "members.{$rolePivot}");
+            });
+    }
+
+    private function whereAssignmentMatchesContext(QueryBuilder $query, ?ModelIdentifier $context): void
+    {
         $query->where(function (QueryBuilder $query) use ($context): void {
             $query->where(function (QueryBuilder $global): void {
                 $global->whereNull('roles.context_type')->whereNull('model_roles.context_type')->whereNull('model_roles.context_id');
             });
             if ($context !== null) {
                 $query->orWhere(function (QueryBuilder $scoped) use ($context): void {
-                    $scoped->where('roles.context_type', $context->getMorphClass())
+                    $scoped->where('roles.context_type', $context->type)
                         ->whereColumn('model_roles.context_type', 'roles.context_type')
-                        ->where('model_roles.context_id', (string) $context->getKey());
+                        ->where('model_roles.context_id', (string) $context->id);
                 });
             }
         });
