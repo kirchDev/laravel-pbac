@@ -93,13 +93,18 @@ it('triggers the Octane reset listener flow when an event fires', function () {
 
     (new PbacServiceProvider(app()))->register()->boot();
 
-    // Resolve PbacManager so the listener's `resolved('pbac')` guard passes.
-    Pbac::inContext(projectContext(7), fn () => null);
-    Pbac::setContext(projectContext(7));
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $permission = Permission::findOrCreate('old-name');
+    $user->assignRole(Role::findOrCreate('reader')->givePermissionTo($permission), global: true);
+    expect($user->can('old-name'))->toBeTrue()->and($user->can('new-name'))->toBeFalse();
 
     // The reset listener ignores the event payload, so a bare instance (without
     // Octane's heavyweight constructor arguments) is enough to exercise the flow.
+    $permission->updateQuietly(['name' => 'new-name']);
     event((new ReflectionClass(RequestTerminated::class))->newInstanceWithoutConstructor());
 
+    expect($user->can('old-name'))->toBeFalse()->and($user->can('new-name'))->toBeTrue();
+    Pbac::setContext(projectContext(7));
+    event((new ReflectionClass(RequestTerminated::class))->newInstanceWithoutConstructor());
     expect(Pbac::currentContext())->toBeNull();
 });

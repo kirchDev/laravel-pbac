@@ -53,8 +53,9 @@ Gate::inspect('posts.update');         // Response, carrying a trace when enable
 ```
 
 PBAC evaluates applicable access policies on every Gate check, including for guests. Any denial
-wins. A policy can allow a managed permission even when the actor has no roles. If policies leave
-the decision open, PBAC checks the role decision cache and then `RolePermissionQuery`.
+wins. A policy can allow a managed permission for a guest or an Eloquent model, even without a role.
+If policies leave the decision open, PBAC checks roles through `RolePermissionQuery`. Permission
+lookups and direct, unconditional decisions can be cached outside database transactions.
 Use `permissionNames()` to report role grants. An access policy can deny a listed ability or allow an unlisted one.
 
 ## The Gate fallback (the part that surprises people)

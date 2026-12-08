@@ -10,6 +10,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use KirchDev\Pbac\Contracts\Authorizer;
 use KirchDev\Pbac\Contracts\HasPbacContext;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Permission;
@@ -28,6 +29,26 @@ it('allows a managed permission through an application policy without a role', f
     Pbac::policies()->save('public-records', appliesTo: 'users', permissions: ['records.read']);
 
     expect(Gate::forUser($user)->allows('records.read'))->toBeTrue();
+});
+
+it('preserves policy denials for an invalid actor and refuses policy allowances', function () {
+    config(['pbac.policies' => ['reader' => ExampleAccessPolicy::class]]);
+    Permission::findOrCreate('read');
+    Pbac::policies()->save('reader', 'all', allPermissions: true);
+    $authorizer = app(Authorizer::class);
+    $reason = fn (string $ability) => $authorizer->inspect('invalid actor', $ability)?->reason();
+
+    foreach ([null, true] as $answer) {
+        app()->instance(ExampleAccessPolicy::class, new ExampleAccessPolicy(fn () => $answer));
+        expect($reason('read'))->toBe('pbac.actor_not_model')
+            ->and($reason('unmanaged'))->toBe('pbac.actor_not_model');
+    }
+
+    foreach ([fn () => false, fn () => throw new RuntimeException('Broken policy')] as $callback) {
+        app()->instance(ExampleAccessPolicy::class, new ExampleAccessPolicy($callback));
+        expect($reason('read'))->toBe('pbac.policy_denied')
+            ->and($reason('unmanaged'))->toBe('pbac.policy_denied');
+    }
 });
 
 it('lists and disables a single policy even when its application class is unavailable', function () {

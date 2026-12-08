@@ -85,7 +85,7 @@ Gate::inspect('posts.update');  // ✅ Response with trace (if enabled)
 - **🎭 Roles & permissions** — plain Eloquent models you can swap out for your own (UUID / ULID / int keys).
 - **🏢 Model contexts** — scope assignments to a project, team or another Eloquent model.
 - **🚪 Native `Gate` integration** — `$user->can()`, `Gate::allows()`, `Gate::inspect()` all Just Work, with fallback to native Laravel gates.
-- **⚡ Per-request decision cache** — direct, unconditional decisions are reused within a request. Inherited access rechecks the holder on each call.
+- **⚡ Per-request decision cache** — direct, unconditional decisions are reused within a request. Permission lookups and role checks bypass the request cache during a database transaction. Inherited access rechecks the holder on each call.
 - **🔍 Decision trace** — opt-in audit trail of _why_ a check returned what it did. Redacted in production by default.
 - **🚀 Octane-aware** — optional reset listeners on `RequestTerminated`, `TaskTerminated`, `TickTerminated`. No stale state across requests.
 - **🧰 Heavy configuration** — model / table / column / key types all overridable. UUID setups supported out of the box.
@@ -189,7 +189,7 @@ $id = Pbac::policies()->save(
 
 Choose `users`, `guests` or `all` for the audience. Omit the context for an entry that applies everywhere. Use `allPermissions: true` for every permission. An empty permission list on a selective entry matches nothing, including after its last linked permission is deleted. Calling `save()` creates a separate entry each time. Pass `id: $id` to replace an entry’s settings and permission links in one transaction. Its enabled state is preserved.
 
-PBAC checks policies before reading a cached role decision. Any matching denial takes precedence, including for administrators. A failure loading or running an applicable policy counts as a denial. Otherwise, an allowance can grant a permission that exists in the database even when the actor has no roles. For an unknown ability, only denials from all-permission entries apply. The configured Laravel fallback handles the rest. With `manage_existing_permissions_only` disabled, an unknown ability stays denied.
+PBAC checks policies before reading a cached role decision. Any matching denial takes precedence, including for administrators. A failure loading or running an applicable policy counts as a denial. A policy can grant a database permission to a guest or an Eloquent model, including a model with no roles. For an unknown ability, only denials from all-permission entries apply. The configured Laravel fallback handles the rest. With `manage_existing_permissions_only` disabled, an unknown ability stays denied.
 
 A scoped denial applies when its context is active, when the record belongs to that context through `HasPbacContext`, or when the record is the context itself. A scoped allowance requires the matching active context and cannot grant access to another context’s records. Context type and ID are case-sensitive. `permissionNames()` lists role grants only. A policy can deny a listed permission or allow a permission absent from the list.
 
