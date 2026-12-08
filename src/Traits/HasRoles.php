@@ -33,15 +33,20 @@ trait HasRoles
             $type = $model->getMorphClass();
             $id = $model->getKeyForSaveQuery();
             $modelKey = config('pbac.column_names.model_morph_key', 'model_id');
-            $model->getConnection()->table(config('pbac.table_names.model_has_roles', 'model_has_roles'))
-                ->where('model_type', $type)->where($modelKey, $id)
-                ->delete();
-            $model->getConnection()->table(config('pbac.table_names.roles', 'roles'))
+            $rolePivot = config('pbac.column_names.role_pivot_key') ?: 'role_id';
+            $connection = $model->getConnection();
+            $roles = $connection->table(config('pbac.table_names.roles', 'roles'))
                 ->where('context_type', $type)->where('context_id', (string) $id)
-                ->delete();
-            $model->getConnection()->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))
+                ->select('id');
+            $connection->transaction(function () use ($connection, $roles, $type, $id, $modelKey, $rolePivot): void {
+                $connection->table(config('pbac.table_names.model_has_roles', 'model_has_roles'))
+                    ->where(['model_type' => $type, $modelKey => $id])->orWhereIn($rolePivot, $roles)
+                    ->delete();
+                $roles->delete();
+            });
+            $connection->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))
                 ->where('holder', self::assignmentLockKey($type, $id))->delete();
-            $removedPolicies = $model->getConnection()->table(config('pbac.table_names.policies', 'policies'))
+            $removedPolicies = $connection->table(config('pbac.table_names.policies', 'policies'))
                 ->where('context_type', $type)->where('context_id', (string) $id)->delete();
             if ($removedPolicies > 0) {
                 app(PolicyStore::class)->reset();

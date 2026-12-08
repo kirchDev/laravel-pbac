@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use KirchDev\Pbac\Contracts\Authorizer;
 use KirchDev\Pbac\Facades\Pbac;
@@ -189,6 +190,31 @@ it('revokes inherited access immediately when a team is deleted', function (bool
         ->and($actor->hasRole($viewer))->toBeFalse()
         ->and($actor->permissionNames())->toBe([]);
 })->with(['model delete' => false, 'bulk delete' => true]);
+
+it('removes assignments of the deleted context roles with foreign keys disabled', function () {
+    if (DB::getDriverName() === 'pgsql') {
+        $this->markTestSkipped('PostgreSQL does not support disabling foreign keys through the schema builder.');
+    }
+
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $team = Team::create(['name' => 'Team A']);
+    $otherTeam = Team::create(['name' => 'Team B']);
+    $project = projectContext((int) $team->getKey());
+    $deletedRole = Role::findOrCreate('member', $team);
+    $otherRole = Role::findOrCreate('member', $otherTeam);
+    $projectRole = Role::findOrCreate('member', $project);
+    $globalRole = Role::findOrCreate('member');
+    $actor->assignRole($deletedRole, context: $team);
+    $actor->assignRole($otherRole, context: $otherTeam);
+    $actor->assignRole($projectRole, context: $project);
+    $actor->assignRole($globalRole, global: true);
+
+    Schema::withoutForeignKeyConstraints(fn () => $team->delete());
+
+    $remainingRoles = [$otherRole->getKey(), $projectRole->getKey(), $globalRole->getKey()];
+    expect(DB::table('model_has_roles')->pluck('role_id')->all())->toEqualCanonicalizing($remainingRoles)
+        ->and(Role::query()->pluck('id')->all())->toEqualCanonicalizing($remainingRoles);
+});
 
 it('honours soft deletion and restoration before a team is permanently removed', function () {
     Schema::table('teams', fn (Blueprint $table) => $table->softDeletes());
