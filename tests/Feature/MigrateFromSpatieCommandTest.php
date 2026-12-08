@@ -566,9 +566,9 @@ it('requires the actual team key when the resolved column points to an ordinary 
     }
 
     $options = ['--collapse-direct-permissions' => true, '--commit' => true, ...$options];
-    $this->artisan('pbac:migrate-from-spatie', $options)
-        ->expectsOutputToContain('organisation_id')->expectsOutputToContain('--team-column')->assertFailed();
-    expect(DB::table('pbac_roles')->count())->toBe(0)
+    expect(Artisan::call('pbac:migrate-from-spatie', $options))->toBe(1)
+        ->and(Artisan::output())->toMatch('/Unresolved team column on source table \[roles\]\. Key \[[^\]\r\n]+\] includes \[organisation_id\]\. Pass the source team column with --team-column\./')
+        ->and(DB::table('pbac_roles')->count())->toBe(0)
         ->and(DB::table('pbac_permissions')->count())->toBe(0)
         ->and(DB::table('pbac_role_has_permissions')->count())->toBe(0)
         ->and(DB::table('pbac_model_has_roles')->count())->toBe(0);
@@ -597,9 +597,9 @@ it('checks the composite primary key of each Spatie pivot for an unresolved team
     });
     DB::table('permissions')->insert(['id' => 1, 'name' => 'posts.update', 'guard_name' => 'web']);
 
-    $this->artisan('pbac:migrate-from-spatie', ['--commit' => true])
-        ->expectsOutputToContain("source table [{$source}]")->expectsOutputToContain('--team-column')->assertFailed();
-    expect(DB::table('pbac_permissions')->count())->toBe(0);
+    expect(Artisan::call('pbac:migrate-from-spatie', ['--commit' => true]))->toBe(1)
+        ->and(Artisan::output())->toMatch("/Unresolved team column on source table \[{$source}\]\. Key \[[^\]\r\n]+\] includes \[organisation_id\]\. Pass the source team column with --team-column\./")
+        ->and(DB::table('pbac_permissions')->count())->toBe(0);
 })->with([
     'role memberships' => ['model_has_roles', 'role_id'],
     'direct grants' => ['model_has_permissions', 'permission_id'],
