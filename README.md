@@ -354,16 +354,15 @@ In that transaction, also delete the holder’s row from `pbac_assignment_locks`
 
 `config/pbac.php` is heavily parameterised — see the file for inline docs. Most common knobs:
 
-| Key                              | What it controls                                                                                                            |
-| :------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- |
-| `models.*`                       | Swap any of the 4 Eloquent models (Role / Permission / RoleAssignment / RolePermission).                                    |
-| `table_names.*`                  | Override defaults if they collide with existing tables.                                                                     |
-| `keys.*`                         | `id` / `uuid` / `ulid` for primary keys, model morphs, target morphs. Set **before** migrations.                            |
-| `column_names.*`                 | Pivot and morph key column names (handy for UUID setups).                                                                   |
-| `gate.fallback_to_laravel_gates` | Allow native gates to handle an unknown ability after applicable all-permission policies have had a chance to deny it.      |
-| `trace.enabled`                  | Capture per-decision explanations. Redacted in prod by default.                                                             |
-| `cache.*`                        | Reserved. Direct, unconditional role decisions use the request cache. Policies and conditions run on each applicable check. |
-| `register_octane_reset_listener` | Reset scoped state at Octane worker boundaries.                                                                             |
+| Key                              | What it controls                                                                                                       |
+| :------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
+| `models.*`                       | Swap any of the 4 Eloquent models (Role / Permission / RoleAssignment / RolePermission).                               |
+| `table_names.*`                  | Override defaults if they collide with existing tables.                                                                |
+| `keys.*`                         | `id` / `uuid` / `ulid` for primary keys, model morphs, target morphs. Set **before** migrations.                       |
+| `column_names.*`                 | Pivot and morph key column names (handy for UUID setups).                                                              |
+| `gate.fallback_to_laravel_gates` | Allow native gates to handle an unknown ability after applicable all-permission policies have had a chance to deny it. |
+| `trace.enabled`                  | Capture per-decision explanations. Redacted in prod by default.                                                        |
+| `register_octane_reset_listener` | Reset scoped state at Octane worker boundaries.                                                                        |
 
 ## 🔁 Migrating from `spatie/laravel-permission`
 
