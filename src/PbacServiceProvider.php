@@ -56,7 +56,23 @@ class PbacServiceProvider extends PackageServiceProvider
             return $this;
         }
 
-        return parent::bootPackageMigrations();
+        parent::bootPackageMigrations();
+
+        if ($this->app->runningInConsole()) {
+            $schema = 'scope_role_assignments_to_contexts.php';
+            $upgrade = 'convert_organisation_roles_to_contexts.php';
+            $schemaSource = $this->package->basePath('/../database/migrations/0001_01_01_000005_'.$schema);
+            $schemaTarget = static::pathsToPublish(static::class, 'pbac-migrations')[$schemaSource];
+
+            // Sharing the schema migration's stamp sorts the conversion first, even on a later publish.
+            $published = glob(database_path('migrations/*_'.$upgrade)) ?: [];
+            $target = $published[0] ?? substr($schemaTarget, 0, -strlen($schema)).$upgrade;
+            $this->publishes([
+                $this->package->basePath('/../database/organisation-upgrade/0001_01_01_000011_'.$upgrade) => $target,
+            ], 'pbac-organisation-upgrade');
+        }
+
+        return $this;
     }
 
     public function packageRegistered(): void

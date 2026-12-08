@@ -363,22 +363,25 @@ and multi-tenancy differences and the built-in import command:
 
 ### Upgrading from organisation roles
 
-1. Back up the database, put role and permission writes on hold, and publish the package migrations. Keep previously published migrations in place.
-2. Open the new `scope_role_assignments_to_contexts` migration. Set `$legacyContextModel` to your organisation model class if you have organisation roles. If you used a custom organisation foreign key, set `$legacyScopeColumn` to its column name. Keep the existing table names and key configuration until the migration completes.
-3. Run `php artisan migrate`. The migration compares the permission IDs and target bindings for every same-name group of organisation roles. It lists all conflicting names before changing schema or data. Reconcile conflicting role definitions, then rerun the migration.
+Fresh installations and 0.7 databases without organisation roles need only `php artisan vendor:publish --tag=pbac-migrations` and `php artisan migrate`. The normal migrations remove an empty legacy organisation column, including one with a custom name.
+
+A 0.7 database with organisation roles requires both publish tags.
+
+1. Back up the database, put role and permission writes on hold, and keep the existing table names and key configuration until the upgrade completes. Keep the four migrations already published by 0.7.
+2. Run `php artisan vendor:publish --tag=pbac-migrations` and `php artisan vendor:publish --tag=pbac-organisation-upgrade`. In the published `convert_organisation_roles_to_contexts` migration, set `$legacyContextModel` to your organisation model class. If you used a custom organisation foreign key, set `$legacyScopeColumn` to its name.
+3. Run `php artisan migrate`. If a previous attempt stopped and named `pbac-organisation-upgrade`, publish and configure that tag and rerun `migrate`. The conversion sorts before the pending context schema migration in either publication order. It compares permission IDs and target bindings for each group of same-name roles and lists all conflicts before writing. Reconcile conflicting role definitions and retry.
 4. Same-name organisation roles with identical grants merge under the **lowest existing ID**. Each assignment retains its organisation as its context. Global roles retain their IDs and permissions. If IDs 4 and 5 were organisation copies of `editor` and 9 was global, 4 and 9 survive. Update any role IDs stored by your application outside the package tables.
 5. Replace organisation resolver calls with `Pbac::setContext($model)` or `Pbac::inContext($model, $callback)`, update CLI invocations to use the context options above, and remove the old organisation configuration. Restoring merged roles and their identifiers requires the pre-upgrade backup.
 
 On MySQL and MariaDB, the identity migration makes morph aliases, string keys and condition names case-sensitive. Role names retain their column collation. If your application has foreign keys into PBAC’s string role or permission IDs, coordinate their conversion with the published migration. Package-owned references are converted together.
 
-Version 0.7.2 shipped migrations 001–004. If you also published migrations from an intermediate `dev` build, check `php artisan migrate:status` before migrating or retrying a failed upgrade. For a pending `add_role_inheritance` (006) or `preserve_exact_model_identities` (008), compare the published file with the current package source and apply its revisions under the existing filename, preserving your local customizations.
+Version 0.7.2 shipped migrations 001–004. If you also published migrations from an intermediate `dev` build, check `php artisan migrate:status` before migrating or retrying a failed upgrade. For a pending `scope_role_assignments_to_contexts` (005), `add_role_inheritance` (006) or `preserve_exact_model_identities` (008), compare the published file with the current package source and apply its revisions under the existing filename, preserving your local customizations.
 
 <details>
 <summary>Migrations are publish-only (breaking)</summary>
 
 The service provider no longer calls `loadMigrationsFrom()`. The migrations reach your application
-through the `pbac-migrations` tag only, so schema changes are reviewed in your repository instead of
-arriving with a `composer update`.
+through publish tags, so you can review schema changes in your repository before deploying them.
 
 Publish them once before your next deploy:
 
@@ -386,8 +389,8 @@ Publish them once before your next deploy:
 php artisan vendor:publish --tag=pbac-migrations
 ```
 
-Published copies are stamped with the moment you publish them, so they slot into your own migration
-timeline rather than carrying the package's dates into your repository.
+Published schema migrations receive application timestamps on their first publication. The
+optional organisation conversion is ordered before the context schema migration, even when published later.
 
 **If you already published migrations**, publishing keeps the existing copies under their original
 filenames and adds newly shipped migrations.

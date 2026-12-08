@@ -5,9 +5,11 @@ declare(strict_types=1);
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
 use KirchDev\Pbac\PbacServiceProvider;
+use KirchDev\Pbac\Tests\Fixtures\Project;
 
 /**
  * The directory the package keeps its own migrations in.
@@ -315,3 +317,103 @@ it('does no per-migration work outside the console', function () {
 
     expect($request->namesGenerated)->toBe(0);
 });
+
+it('publishes the organisation conversion separately before its dependent schema in either order', function (bool $upgradeFirst) {
+    $old = array_map(basename(...), glob(__DIR__.'/../Fixtures/migrations-0.7/*.php'));
+    $database = publishAgainst($this->app, ...$old);
+    try {
+        $publish = fn (string $tag) => $this->artisan('vendor:publish', ['--tag' => $tag])->assertSuccessful();
+        $tags = ['pbac-migrations', 'pbac-organisation-upgrade'];
+        if ($upgradeFirst) {
+            $tags = array_reverse($tags);
+        }
+        $publish($tags[0]);
+        $files = glob($database.'/migrations/*.php');
+        expect($files)->toHaveCount($upgradeFirst ? 5 : count(packageMigrationSources()));
+        $this->travel(2)->days();
+        (new PbacServiceProvider($this->app))->register()->boot();
+        $publish($tags[1]);
+        (new PbacServiceProvider($this->app))->register()->boot();
+        $publish('pbac-organisation-upgrade');
+
+        $names = array_map('publishedMigrationName', glob($database.'/migrations/*.php'));
+        $expected = array_map('publishedMigrationName', packageMigrationSources());
+        array_splice($expected, 4, 0, 'convert_organisation_roles_to_contexts.php');
+        expect($names)->toBe($expected);
+    } finally {
+        $this->travelBack();
+        removeTemporaryDirectory($database);
+    }
+})->with([true, false]);
+
+it('reaches the fresh schema through the published migrations and preserves legacy assignments', function (string $installation) {
+    $schema = static function (): array {
+        $tables = [];
+        foreach (packageTables() as $table) {
+            $tables[$table] = [Schema::getColumns($table), Schema::getIndexes($table), Schema::getForeignKeys($table)];
+        }
+
+        return $tables;
+    };
+    $expected = $schema();
+    $originalDatabase = $this->app->databasePath();
+    $database = publishAgainst($this->app);
+    try {
+        $legacy = $installation !== 'fresh';
+        $hasScopes = $installation === 'organisation roles';
+        if ($legacy) {
+            config([
+                'pbac.organisation.enabled' => $installation !== 'organisations disabled',
+                'pbac.column_names.organisation_foreign_key' => 'tenant_key',
+            ]);
+            foreach (glob(__DIR__.'/../Fixtures/migrations-0.7/*.php') as $path) {
+                copy($path, $database.'/migrations/'.basename($path));
+            }
+        }
+        $this->artisan('migrate:fresh')->assertSuccessful();
+        if ($legacy) {
+            DB::table('roles')->insert(['id' => 9, 'name' => 'editor']);
+            DB::table('model_has_roles')->insert(['role_id' => 9, 'model_type' => 'user', 'model_id' => 30]);
+        }
+        if ($hasScopes) {
+            foreach ([4 => 41, 5 => 42] as $role => $tenant) {
+                DB::table('roles')->insert(['id' => $role, 'name' => 'editor', 'tenant_key' => $tenant]);
+                DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => 'user', 'model_id' => 30]);
+            }
+        }
+
+        config(['pbac.column_names.organisation_foreign_key' => null]);
+        (new PbacServiceProvider($this->app))->register()->boot();
+        $this->artisan('vendor:publish', ['--tag' => 'pbac-migrations'])->assertSuccessful();
+        if ($hasScopes) {
+            $before = pbacDatabaseSnapshot();
+            expect(fn () => $this->artisan('migrate')->run())->toThrow(RuntimeException::class, 'pbac-organisation-upgrade');
+            expect(pbacDatabaseSnapshot())->toBe($before);
+
+            $this->travel(2)->days();
+            (new PbacServiceProvider($this->app))->register()->boot();
+            $this->artisan('vendor:publish', ['--tag' => 'pbac-organisation-upgrade'])->assertSuccessful();
+            [$file] = glob($database.'/migrations/*_convert_organisation_roles_to_contexts.php');
+            $source = str_replace(
+                ['public ?string $legacyContextModel = null;', "public string \$legacyScopeColumn = 'organisation_id';"],
+                ['public ?string $legacyContextModel = \\'.Project::class.'::class;', "public string \$legacyScopeColumn = 'tenant_key';"],
+                file_get_contents($file),
+            );
+            file_put_contents($file, $source);
+        }
+        $this->artisan('migrate')->assertSuccessful();
+        expect($schema())->toBe($expected);
+        if ($legacy) {
+            expect(DB::table('model_has_roles')->where('role_id', 9)->whereNull('context_type')->whereNull('context_id')->count())->toBe(1);
+        }
+        if ($hasScopes) {
+            expect(DB::table('roles')->orderBy('id')->pluck('context_type', 'id')->all())->toBe([4 => Project::class, 9 => null])
+                ->and(DB::table('model_has_roles')->where('role_id', 4)->where('context_type', Project::class)->orderBy('context_id')->pluck('context_id')->all())->toBe(['41', '42']);
+        }
+    } finally {
+        $this->travelBack();
+        removeTemporaryDirectory($database);
+        $this->app->useDatabasePath($originalDatabase);
+        $this->restoreBaselineSchema();
+    }
+})->with(['fresh', 'organisations disabled', 'empty organisation column', 'organisation roles']);

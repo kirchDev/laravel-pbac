@@ -45,7 +45,7 @@ function legacyRoleContextMigration(): object
         DB::table('legacy_grants')->insert(['role_id' => $id, 'permission_id' => 3]);
     }
 
-    $migration = require __DIR__.'/../../database/migrations/0001_01_01_000005_scope_role_assignments_to_contexts.php';
+    $migration = require __DIR__.'/../../database/organisation-upgrade/0001_01_01_000011_convert_organisation_roles_to_contexts.php';
     $migration->legacyContextModel = Project::class;
     $migration->legacyScopeColumn = 'tenant_key';
 

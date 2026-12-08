@@ -102,35 +102,16 @@ function installSchemaFrom07(string $organisationKeyType = 'id'): void
  */
 function upgradeFrom07(): void
 {
+    $conversion = require __DIR__.'/../../database/organisation-upgrade/0001_01_01_000011_convert_organisation_roles_to_contexts.php';
+    $conversion->legacyContextModel = Project::class;
+    $conversion->up();
+
     foreach (glob(__DIR__.'/../../database/migrations/*.php') as $path) {
         if (is_file(__DIR__.'/../Fixtures/migrations-0.7/'.basename($path))) {
             continue;
         }
-        $migration = require $path;
-        if (property_exists($migration, 'legacyContextModel')) {
-            $migration->legacyContextModel = Project::class;
-        }
-        $migration->up();
+        (require $path)->up();
     }
-}
-
-/**
- * Everything a stopped upgrade has to leave alone.
- *
- * @return array<string, array<string, mixed>|null> null for a table that does not exist
- */
-function pbacDatabaseSnapshot(): array
-{
-    $snapshot = [];
-    foreach (config('pbac.table_names') as $table) {
-        $snapshot[$table] = ! Schema::hasTable($table) ? null : [
-            'columns' => Schema::getColumns($table),
-            'indexes' => Schema::getIndexes($table),
-            'rows' => DB::table($table)->get()->map(fn (object $row) => json_encode($row))->sort()->values()->all(),
-        ];
-    }
-
-    return $snapshot;
 }
 
 function expectKeysToAuthorize(string $modelType, string $targetType): void
