@@ -93,8 +93,8 @@ function createSpatieFixtureTables(string $keyType = 'id', ?string $collation = 
         $table->string('model_type');
         $table->unsignedBigInteger('model_id');
 
-        $table->index(['model_id', 'model_type']);
-        $table->unique(['team_id', 'role_id', 'model_id', 'model_type']);
+        $table->index(['model_id', 'model_type'], 'spatie_model_roles_model_index');
+        $table->unique(['team_id', 'role_id', 'model_id', 'model_type'], 'spatie_model_roles_unique');
     });
 
     Schema::create('model_has_permissions', function (Blueprint $table) use ($addKey) {
@@ -103,8 +103,8 @@ function createSpatieFixtureTables(string $keyType = 'id', ?string $collation = 
         $table->string('model_type');
         $table->unsignedBigInteger('model_id');
 
-        $table->index(['model_id', 'model_type']);
-        $table->unique(['team_id', 'permission_id', 'model_id', 'model_type']);
+        $table->index(['model_id', 'model_type'], 'spatie_model_permissions_model_index');
+        $table->unique(['team_id', 'permission_id', 'model_id', 'model_type'], 'spatie_model_permissions_unique');
     });
 }
 
