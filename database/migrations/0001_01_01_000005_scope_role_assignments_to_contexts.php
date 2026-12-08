@@ -20,6 +20,9 @@ return new class extends Migration
         $model = config('pbac.column_names.model_morph_key', 'model_id');
 
         $scope = $this->indexedOrganisationColumn($roles);
+        if ($scope === null && $this->possibleUnindexedOrganisationColumn($roles) !== null) {
+            throw new RuntimeException('An earlier migration may have removed the organisation index. Publish pbac-organisation-upgrade, set legacyScopeColumn and legacyContextModel in its migration, then rerun migrate.');
+        }
         if ($scope === null && Schema::hasColumn($roles, 'organisation_id')) {
             $scope = 'organisation_id';
         }
@@ -31,10 +34,10 @@ return new class extends Migration
             throw new RuntimeException('Conflicting roles: '.implode(', ', $conflicts));
         }
 
-        $this->prepareContextColumns($roles, $assignments, $role);
         if ($scope !== null) {
             $this->dropLegacyRoleScope($roles, $scope);
         }
+        $this->prepareContextColumns($roles, $assignments, $role);
         if (Schema::hasIndex($roles, 'roles_name_unique')) {
             Schema::table($roles, fn (Blueprint $table) => $table->dropUnique('roles_name_unique'));
         }

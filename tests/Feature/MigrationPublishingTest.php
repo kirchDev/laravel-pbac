@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -346,7 +348,40 @@ it('publishes the organisation conversion separately before its dependent schema
     }
 })->with([true, false]);
 
-it('reaches the fresh schema through the published migrations and preserves legacy assignments', function (string $installation) {
+function interruptLegacyContextMigration(): void
+{
+    // The previous dev migration committed these DDL changes before resolving the model.
+    foreach (Schema::getIndexes('roles') as $index) {
+        if (! $index['primary']) {
+            Schema::table('roles', fn (Blueprint $table) => $table->dropIndex($index['name']));
+        }
+    }
+    if (in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) {
+        Schema::table('model_has_roles', fn (Blueprint $table) => $table->index('role_id', 'model_has_roles_role_index'));
+    }
+    Schema::table('model_has_roles', function (Blueprint $table) {
+        $table->dropUnique('model_has_roles_role_model_unique');
+        $table->string('context_type')->nullable();
+        $table->string('context_id', 191)->nullable();
+    });
+    if (! Schema::hasColumn('roles', 'context_type')) {
+        Schema::table('roles', fn (Blueprint $table) => $table->string('context_type')->nullable());
+    }
+}
+
+function interruptAfterMigrationQuery(Closure $matches): void
+{
+    $armed = true;
+    DB::listen(static function (QueryExecuted $query) use ($matches, &$armed): void {
+        if ($armed && $matches(strtolower($query->sql))) {
+            $armed = false;
+
+            throw new RuntimeException('Migration interrupted');
+        }
+    });
+}
+
+it('reaches the fresh schema through the published migrations and preserves legacy assignments', function (string $installation, string $key = 'tenant_key') {
     $schema = static function (): array {
         $tables = [];
         foreach (packageTables() as $table) {
@@ -360,11 +395,13 @@ it('reaches the fresh schema through the published migrations and preserves lega
     $database = publishAgainst($this->app);
     try {
         $legacy = $installation !== 'fresh';
-        $hasScopes = $installation === 'organisation roles';
+        $interrupted = $installation === 'interrupted 005';
+        $retryRename = $installation === 'interrupted key rename';
+        $hasScopes = $installation === 'organisation roles' || $interrupted || $retryRename;
         if ($legacy) {
             config([
                 'pbac.organisation.enabled' => $installation !== 'organisations disabled',
-                'pbac.column_names.organisation_foreign_key' => 'tenant_key',
+                'pbac.column_names.organisation_foreign_key' => $key,
             ]);
             foreach (glob(__DIR__.'/../Fixtures/migrations-0.7/*.php') as $path) {
                 copy($path, $database.'/migrations/'.basename($path));
@@ -372,14 +409,22 @@ it('reaches the fresh schema through the published migrations and preserves lega
         }
         $this->artisan('migrate:fresh')->assertSuccessful();
         if ($legacy) {
-            DB::table('roles')->insert(['id' => 9, 'name' => 'editor']);
+            DB::table('roles')->insert(['id' => 9, 'name' => $interrupted ? 'reader' : 'editor']);
             DB::table('model_has_roles')->insert(['role_id' => 9, 'model_type' => 'user', 'model_id' => 30]);
         }
         if ($hasScopes) {
-            foreach ([4 => 41, 5 => 42] as $role => $tenant) {
-                DB::table('roles')->insert(['id' => $role, 'name' => 'editor', 'tenant_key' => $tenant]);
+            foreach (($interrupted ? [4 => 41] : [4 => 41, 5 => 42]) as $role => $tenant) {
+                DB::table('roles')->insert(['id' => $role, 'name' => 'editor', $key => $tenant]);
                 DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => 'user', 'model_id' => 30]);
             }
+        }
+
+        if ($retryRename) {
+            Schema::table('roles', fn (Blueprint $table) => $table->string('pbac_legacy_context_type')->nullable());
+            DB::table('roles')->where('id', 9)->update(['pbac_legacy_context_type' => 'application value']);
+        }
+        if ($interrupted) {
+            interruptLegacyContextMigration();
         }
 
         config(['pbac.column_names.organisation_foreign_key' => null]);
@@ -396,19 +441,38 @@ it('reaches the fresh schema through the published migrations and preserves lega
             [$file] = glob($database.'/migrations/*_convert_organisation_roles_to_contexts.php');
             $source = str_replace(
                 ['public ?string $legacyContextModel = null;', "public string \$legacyScopeColumn = 'organisation_id';"],
-                ['public ?string $legacyContextModel = \\'.Project::class.'::class;', "public string \$legacyScopeColumn = 'tenant_key';"],
+                ['public ?string $legacyContextModel = \\'.Project::class.'::class;', "public string \$legacyScopeColumn = '{$key}';"],
                 file_get_contents($file),
             );
             file_put_contents($file, $source);
         }
+        if ($retryRename) {
+            interruptAfterMigrationQuery(fn (string $sql) => str_contains($sql, 'rename column'));
+            expect(fn () => $this->artisan('migrate')->run())->toThrow(RuntimeException::class, 'Migration interrupted');
+        }
+        if ($installation === 'empty organisation column' && $key === 'tenant_key' && DB::getDriverName() === 'sqlite') {
+            $before = pbacDatabaseSnapshot();
+            interruptAfterMigrationQuery(fn (string $sql) => str_starts_with($sql, 'drop index') && str_contains($sql, 'roles_organisation_foreign_key_index'));
+            expect(fn () => $this->artisan('migrate')->run())->toThrow(RuntimeException::class, 'Migration interrupted');
+            expect(pbacDatabaseSnapshot())->toBe($before);
+        }
         $this->artisan('migrate')->assertSuccessful();
+        if ($hasScopes && in_array($key, ['context_type', 'pbac_global'], true)) {
+            // A crash after the last DDL statement may leave the conversion pending.
+            DB::table('migrations')->where('migration', basename($file, '.php'))->delete();
+            $this->artisan('migrate')->assertSuccessful();
+        }
+        if ($retryRename) {
+            expect(DB::table('roles')->where('id', 9)->value('pbac_legacy_context_type'))->toBe('application value');
+            Schema::table('roles', fn (Blueprint $table) => $table->dropColumn('pbac_legacy_context_type'));
+        }
         expect($schema())->toBe($expected);
         if ($legacy) {
             expect(DB::table('model_has_roles')->where('role_id', 9)->whereNull('context_type')->whereNull('context_id')->count())->toBe(1);
         }
         if ($hasScopes) {
             expect(DB::table('roles')->orderBy('id')->pluck('context_type', 'id')->all())->toBe([4 => Project::class, 9 => null])
-                ->and(DB::table('model_has_roles')->where('role_id', 4)->where('context_type', Project::class)->orderBy('context_id')->pluck('context_id')->all())->toBe(['41', '42']);
+                ->and(DB::table('model_has_roles')->where('role_id', 4)->where('context_type', Project::class)->orderBy('context_id')->pluck('context_id')->all())->toBe($interrupted ? ['41'] : ['41', '42']);
         }
     } finally {
         $this->travelBack();
@@ -416,4 +480,13 @@ it('reaches the fresh schema through the published migrations and preserves lega
         $this->app->useDatabasePath($originalDatabase);
         $this->restoreBaselineSchema();
     }
-})->with(['fresh', 'organisations disabled', 'empty organisation column', 'organisation roles']);
+})->with([
+    'fresh', 'organisations disabled', 'empty organisation column', 'organisation roles',
+    'interrupted 005' => ['interrupted 005'],
+    'interrupted 005 with a context_type key' => ['interrupted 005', 'context_type'],
+    'interrupted colliding key rename' => ['interrupted key rename', 'context_type'],
+    'generated index column name used as a legacy key' => ['organisation roles', 'pbac_global'],
+    'temporary name used as a legacy key' => ['organisation roles', 'pbac_legacy_context_type'],
+    'empty context_type key' => ['empty organisation column', 'context_type'],
+    'populated context_type key' => ['organisation roles', 'context_type'],
+]);
