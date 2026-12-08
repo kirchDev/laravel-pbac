@@ -32,6 +32,9 @@ return [
         'default_model' => null,
     ],
 
+    // Short names for application classes implementing PermissionCondition.
+    'conditions' => [],
+
     /*
     |--------------------------------------------------------------------------
     | Table Names

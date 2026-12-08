@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
+use KirchDev\Pbac\Authorization\PermissionConditions;
 use KirchDev\Pbac\Support\ModelIdentifier;
 
 /**
@@ -53,7 +54,7 @@ class Role extends Model
 
         return $this->belongsToMany($permissionModel, $table, $rolePivot, $permissionPivot)
             ->using($rolePermissionModel)
-            ->withPivot(['target_type', $targetMorphKey]);
+            ->withPivot(['target_type', $targetMorphKey, 'condition']);
     }
 
     public static function findOrCreate(string $name, ?string $contextType = null): static
@@ -85,26 +86,17 @@ class Role extends Model
         return (new $class)->getMorphClass();
     }
 
-    public function givePermissionTo(Permission|string $permission, ?Model $target = null): static
+    public function givePermissionTo(Permission|string $permission, ?Model $target = null, ?string $when = null): static
     {
-        $permission = $this->resolvePermission($permission);
-        $target = $target ? ModelIdentifier::fromModel($target) : null;
-
         $this->assertPersisted();
-
-        $table = config('pbac.table_names.role_has_permissions', 'role_has_permissions');
-        $rolePivot = config('pbac.column_names.role_pivot_key') ?: 'role_id';
-        $permissionPivot = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
-        $targetMorphKey = config('pbac.column_names.target_morph_key', 'target_id');
-
-        DB::table($table)->updateOrInsert([
-            $rolePivot => $this->getKey(),
-            $permissionPivot => $permission->getKey(),
-            'target_type' => $target?->type,
-            $targetMorphKey => $target?->id,
+        PermissionConditions::assertRegistered($when);
+        $identifier = $target === null ? null : ModelIdentifier::fromModel($target);
+        $permission = $this->resolvePermission($permission);
+        $this->permissions()->attach($permission, [
+            'target_type' => $identifier?->type,
+            config('pbac.column_names.target_morph_key', 'target_id') => $identifier?->id,
+            'condition' => $when,
         ]);
-
-        $this->resetPbacDecisionCache();
 
         return $this;
     }

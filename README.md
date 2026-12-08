@@ -83,7 +83,7 @@ Gate::inspect('posts.update');  // ✅ Response with trace (if enabled)
 - **🎭 Roles & permissions** — plain Eloquent models you can swap out for your own (UUID / ULID / int keys).
 - **🏢 Model contexts** — scope assignments to a project, team or another Eloquent model.
 - **🚪 Native `Gate` integration** — `$user->can()`, `Gate::allows()`, `Gate::inspect()` all Just Work, with fallback to native Laravel gates.
-- **⚡ Per-request decision cache** — repeated checks within a request are free. Auto-invalidates on role/permission mutations.
+- **⚡ Per-request decision cache** — unconditional decisions are reused within a request. Auto-invalidates on role/permission mutations.
 - **🔍 Decision trace** — opt-in audit trail of _why_ a check returned what it did. Redacted in production by default.
 - **🚀 Octane-aware** — optional reset listeners on `RequestTerminated`, `TaskTerminated`, `TickTerminated`. No stale state across requests.
 - **🧰 Heavy configuration** — model / table / column / key types all overridable. UUID setups supported out of the box.
@@ -110,6 +110,40 @@ Pbac::setContext(null);
 Global roles contribute in every context. Use `global: true` to assign, remove or sync them. A context-specific operation looks up the role by name and context type. A mutation without a supplied or active context requires the global flag. Entering and leaving `inContext()` resets the decision cache and restores the previous context even when a callback throws.
 
 A target model can implement `KirchDev\Pbac\Contracts\HasPbacContext` and return its owning model from `pbacContext(): ?Model`. When its owner differs from the active context, only global roles count. Models without this contract accept grants from the active context.
+
+### Conditional permissions
+
+Register application condition classes by name in the `conditions` array of `config/pbac.php`. Each class implements `KirchDev\Pbac\Contracts\PermissionCondition`. Laravel resolves it from the container for each check.
+
+```php
+namespace App\Authorization;
+
+use App\Models\Post;
+use Illuminate\Database\Eloquent\Model;
+use KirchDev\Pbac\Contracts\PermissionCondition;
+
+final class OwnsRecord implements PermissionCondition
+{
+    public function allows(Model $user, Model $permission, ?Model $context, Model $record): bool
+    {
+        return $record instanceof Post && $record->author()->is($user);
+    }
+}
+```
+
+```php
+// config/pbac.php
+'conditions' => ['owns-record' => App\Authorization\OwnsRecord::class],
+```
+
+```php
+$editor->givePermissionTo('posts.update', when: 'owns-record');
+$user->can('posts.update', $post);
+```
+
+Each matching role can grant access independently. A missing record, unavailable condition or exception makes that grant inapplicable. Checks involving conditions use the current actor, active context and record each time. `permissionNames()` lists only grants that apply without a record.
+
+Repeating the same grant and condition is idempotent. To change or clear its condition, call `revokePermissionTo()` for the same permission and target, then grant it again.
 
 ### Roles inherited through membership
 

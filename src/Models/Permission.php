@@ -48,7 +48,7 @@ class Permission extends Model
 
         return $this->belongsToMany($roleModel, $table, $permissionPivot, $rolePivot)
             ->using($rolePermissionModel)
-            ->withPivot(['target_type', $targetMorphKey]);
+            ->withPivot(['target_type', $targetMorphKey, 'condition']);
     }
 
     public static function findOrCreate(string $name): static

@@ -45,15 +45,18 @@ final class PbacAuthorizer implements Authorizer
             return $decision;
         }
 
-        $decision = $this->inspectFresh($actor, $ability, $target, $context);
-        $this->cache->put($cacheKey, $decision);
+        $cacheable = true;
+        $decision = $this->inspectFresh($actor, $ability, $record, $context, $cacheable);
+        if ($cacheable) {
+            $this->cache->put($cacheKey, $decision);
+        }
         $this->remember($decision);
         $this->logDecision($actor, $ability, $decision);
 
         return $decision;
     }
 
-    private function inspectFresh(mixed $actor, string $ability, ?ModelIdentifier $target, ?Model $context): ?Decision
+    private function inspectFresh(mixed $actor, string $ability, ?Model $record, ?Model $context, bool &$cacheable): ?Decision
     {
         $trace = new DecisionTrace;
 
@@ -71,7 +74,11 @@ final class PbacAuthorizer implements Authorizer
                 : Decision::deny('pbac.permission_not_found', $trace);
         }
 
-        $rolePermissionAllowed = $this->rolePermissionAllows($actor, $permission, $target, $context, $trace);
+        $rolePermissionAllowed = $this->rolePermissionQuery->actorHasPermission($actor, $permission, $record, includeContext: $context !== null, trace: $trace, cacheable: $cacheable);
+        $trace->add('role_permission_query', [
+            'allowed' => $rolePermissionAllowed,
+            'targeted' => $record !== null,
+        ]);
 
         if ($rolePermissionAllowed) {
             return Decision::allow('pbac.role_permission_allowed', $trace->add('role_permission_allowed'));
@@ -83,18 +90,6 @@ final class PbacAuthorizer implements Authorizer
     private function permission(string $ability): ?Model
     {
         return $this->permissions->resolve($ability);
-    }
-
-    private function rolePermissionAllows(Model $actor, Model $permission, ?ModelIdentifier $target, ?Model $context, DecisionTrace $trace): bool
-    {
-        $allowed = $this->rolePermissionQuery->actorHasPermission($actor, $permission, $target, includeContext: $context !== null, trace: $trace);
-
-        $trace->add('role_permission_query', [
-            'allowed' => $allowed,
-            'targeted' => $target !== null,
-        ]);
-
-        return $allowed;
     }
 
     private function remember(?Decision $decision): void

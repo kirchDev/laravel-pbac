@@ -8,9 +8,11 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\Grammars\MySqlGrammar;
 use Illuminate\Support\Facades\DB;
+use KirchDev\Pbac\Authorization\PermissionConditions;
 use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use Throwable;
 
 final class RolePermissionQuery
 {
@@ -18,21 +20,41 @@ final class RolePermissionQuery
         private readonly PbacManager $manager,
     ) {}
 
-    public function actorHasPermission(Model $actor, Model $permission, ?ModelIdentifier $target = null, bool $includeContext = true, ?DecisionTrace $trace = null): bool
+    public function actorHasPermission(Model $actor, Model $permission, Model|ModelIdentifier|null $target = null, bool $includeContext = true, ?DecisionTrace $trace = null, bool &$cacheable = true): bool
     {
         $permissionPivot = $this->permissionPivotKey();
         $query = $this->actorRolePermissionQuery($actor, $includeContext)
             ->where("role_permissions.{$permissionPivot}", $permission->getKey());
 
-        $this->whereTargetMatches($query, $target);
+        $record = $target instanceof Model ? $target : null;
+        $this->whereTargetMatches($query, $target instanceof Model ? ModelIdentifier::fromModel($target) : $target);
 
-        $grant = $query->first(['roles.id as role_id', 'roles.name as role', 'model_roles.model_type as holder_type', 'model_roles.'.$this->modelMorphKey().' as holder_id']);
-        if ($grant === null) {
+        $grants = $query->get(['roles.id as role_id', 'roles.name as role', 'model_roles.model_type as holder_type', 'model_roles.'.$this->modelMorphKey().' as holder_id', 'role_permissions.condition']);
+        $cacheable = $grants->every(static fn (object $grant): bool => $grant->condition === null);
+
+        foreach ($grants as $grant) {
+            if ($grant->condition === null || $this->conditionAllows($grant->condition, $actor, $permission, $record)) {
+                $trace?->add('role_permission_grant', (array) $grant);
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function conditionAllows(string $name, Model $actor, Model $permission, ?Model $record): bool
+    {
+        $class = PermissionConditions::registeredClass($name);
+        if ($record === null || $class === null) {
             return false;
         }
-        $trace?->add('role_permission_grant', (array) $grant);
 
-        return true;
+        try {
+            return app($class)->allows($actor, $permission, $this->manager->currentContext(), $record);
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**
@@ -46,6 +68,7 @@ final class RolePermissionQuery
 
         $permissions = $this->actorRolePermissionQuery($actor)
             ->join("{$tableNames['permissions']} as permissions", "role_permissions.{$permissionPivot}", '=', 'permissions.id')
+            ->whereNull('role_permissions.condition')
             ->whereNull('role_permissions.target_type')
             ->whereNull("role_permissions.{$targetMorphKey}")
             ->whereNotNull('permissions.name')

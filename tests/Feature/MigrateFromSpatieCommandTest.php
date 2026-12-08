@@ -393,3 +393,13 @@ it('imports an unrestricted assignment alongside a restricted one for the same r
     expect((clone $assignments)->whereNull('only_for_role_id')->count())->toBe(1)
         ->and((clone $assignments)->where('only_for_role_id', $limiter)->count())->toBe(1);
 });
+
+it('refuses to regrant an unconditional Spatie permission over an existing conditional grant', function () {
+    seedSpatieFixture();
+    $options = ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true];
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    DB::table('pbac_role_has_permissions')->where('role_id', 2)->update(['condition' => 'owns-record']);
+
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertFailed();
+    expect(DB::table('pbac_role_has_permissions')->where('role_id', 2)->value('condition'))->toBe('owns-record');
+});

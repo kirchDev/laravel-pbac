@@ -320,13 +320,13 @@ final class SpatieMigrationService
             ->unique()->sort()->values()->all();
     }
 
-    /** @return array<int,string>|null Null marks a target-specific grant. */
+    /** @return array<int,string>|null Null marks grants a Spatie permission cannot express. */
     private function targetGrantNames(int|string $roleId): ?array
     {
         $grants = $this->connection->table($this->options->targetTables['role_has_permissions'].' as g')
             ->join($this->options->targetTables['permissions'].' as p', 'p.id', '=', 'g.'.$this->options->targetColumns['permission_pivot'])
             ->where('g.'.$this->options->targetColumns['role_pivot'], $roleId);
-        if ((clone $grants)->whereNotNull('g.target_type')->exists()) {
+        if ((clone $grants)->where(fn ($query) => $query->whereNotNull('g.target_type')->orWhereNotNull('g.condition'))->exists()) {
             return null;
         }
 
@@ -436,18 +436,31 @@ final class SpatieMigrationService
                     $destinations[] = $this->teamCopyIds[$row->role_id];
                 }
                 foreach ($destinations as $destination) {
-                    $this->connection->table($this->options->targetTables['role_has_permissions'])->updateOrInsert([
-                        $this->options->targetColumns['role_pivot'] => $destination,
-                        $this->options->targetColumns['permission_pivot'] => $permissionId,
-                        'target_type' => null,
-                        $this->options->targetColumns['target_morph'] => null,
-                    ]);
+                    $this->importGrant($destination, $permissionId);
                 }
 
                 $count++;
             });
 
         return $count;
+    }
+
+    private function importGrant(int|string $roleId, int|string $permissionId): void
+    {
+        $key = [
+            $this->options->targetColumns['role_pivot'] => $roleId,
+            $this->options->targetColumns['permission_pivot'] => $permissionId,
+            'target_type' => null,
+            $this->options->targetColumns['target_morph'] => null,
+        ];
+        $table = $this->connection->table($this->options->targetTables['role_has_permissions']);
+        $conditions = (clone $table)->where($key)->lockForUpdate()->pluck('condition');
+        if ($conditions->contains(static fn (?string $value): bool => $value !== null)) {
+            throw new RuntimeException("Role [{$roleId}] already grants permission [{$permissionId}] conditionally. Revoke that grant before importing.");
+        }
+        if ($conditions->isEmpty()) {
+            $table->insert($key);
+        }
     }
 
     private function migrateRoleAssignments(): int
@@ -564,13 +577,11 @@ final class SpatieMigrationService
     {
         $count = 0;
         $rolePivot = $this->options->targetColumns['role_pivot'];
-        $permissionPivot = $this->options->targetColumns['permission_pivot'];
         $modelMorph = $this->options->targetColumns['model_morph'];
-        $targetMorph = $this->options->targetColumns['target_morph'];
 
         $this->directPermissions()->select('m.*')
             ->orderBy('m.model_id')
-            ->each(function (object $row) use (&$count, $rolePivot, $permissionPivot, $modelMorph, $targetMorph): void {
+            ->each(function (object $row) use (&$count, $rolePivot, $modelMorph): void {
                 $permissionId = $this->resolveTargetPermissionId($row->permission_id);
 
                 if ($permissionId === null) {
@@ -585,12 +596,7 @@ final class SpatieMigrationService
                 $now = $this->connection->raw('CURRENT_TIMESTAMP');
                 $roleId = $this->upsertDefinition('role', $unique, ['created_at' => $now, 'updated_at' => $now]);
 
-                $this->connection->table($this->options->targetTables['role_has_permissions'])->updateOrInsert([
-                    $rolePivot => $roleId,
-                    $permissionPivot => $permissionId,
-                    'target_type' => null,
-                    $targetMorph => null,
-                ]);
+                $this->importGrant($roleId, $permissionId);
 
                 $this->connection->table($this->options->targetTables['model_has_roles'])->updateOrInsert([
                     'only_for_role_id' => null,
