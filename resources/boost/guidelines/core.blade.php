@@ -18,9 +18,9 @@ native `Gate` integration and a request-scoped decision cache. Everything is con
 - Check through Laravel: `$user->can('posts.update')`, `Gate::allows(...)`, `Gate::inspect(...)`.
   PBAC answers via a `Gate::before` hook. Never read `model_has_roles` / `role_has_permissions`
   directly to decide access.
-- An ability with **no matching `Permission` row is not a denial**. PBAC returns "not my ability" and
-  Laravel falls back to its own gates and policies — see `pbac.gate.manage_existing_permissions_only`
-  and `pbac.gate.fallback_to_laravel_gates`.
+- Registered access policies run on every check, including for guests. A denial takes priority over
+  any policy allowance or role grant. For an ability without a `Permission` row, only denials from
+  all-permission entries apply. The configured Laravel fallback handles the remaining checks.
 
 ## Model contexts
 - Use `Pbac::inContext($project, fn () => $user->can('posts.update', $post))` for one block, or `Pbac::setContext($project)` for the request. Each change resets the decision cache.

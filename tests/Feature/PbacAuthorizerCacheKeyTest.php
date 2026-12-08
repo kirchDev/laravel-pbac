@@ -40,5 +40,6 @@ it('reuses a cached decision instead of re-running the underlying query', functi
     DB::disableQueryLog();
 
     expect($second->allowed())->toBeTrue()
-        ->and($queries)->toBe([]);
+        ->and($queries)->toHaveCount(1)
+        ->and($queries[0]['query'])->toContain('policy_has_permissions');
 });

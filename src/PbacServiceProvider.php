@@ -10,8 +10,10 @@ use Illuminate\Support\Facades\Gate;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PbacAuthorizer;
 use KirchDev\Pbac\Authorization\PermissionResolver;
+use KirchDev\Pbac\Authorization\PolicyStore;
 use KirchDev\Pbac\Console\AssignRoleCommand;
 use KirchDev\Pbac\Console\MigrateFromSpatieCommand;
+use KirchDev\Pbac\Console\PolicyCommand;
 use KirchDev\Pbac\Console\RevokeRoleCommand;
 use KirchDev\Pbac\Contracts\Authorizer;
 use KirchDev\Pbac\Gate\PbacGate;
@@ -36,7 +38,7 @@ class PbacServiceProvider extends PackageServiceProvider
         $package
             ->name('laravel-pbac')
             ->hasConfigFile()
-            ->hasCommands(AssignRoleCommand::class, RevokeRoleCommand::class)
+            ->hasCommands(AssignRoleCommand::class, RevokeRoleCommand::class, PolicyCommand::class)
             ->discoversMigrations();
     }
 
@@ -61,6 +63,7 @@ class PbacServiceProvider extends PackageServiceProvider
     {
         $this->app->scoped(DecisionCache::class);
         $this->app->scoped(PermissionResolver::class);
+        $this->app->scoped(PolicyStore::class);
         $this->app->scoped(RolePermissionQuery::class);
         $this->app->scoped(Authorizer::class, PbacAuthorizer::class);
         $this->app->scoped(PbacGate::class);
@@ -71,7 +74,7 @@ class PbacServiceProvider extends PackageServiceProvider
     public function packageBooted(): void
     {
         if ((bool) config('pbac.gate.enabled', true) && (bool) config('pbac.gate.before_hook_enabled', true)) {
-            Gate::before(fn ($user, string $ability, array $arguments): mixed => $this->app->make(PbacGate::class)->before($user, $ability, $arguments));
+            Gate::before(fn (mixed $user, string $ability, array $arguments): mixed => $this->app->make(PbacGate::class)->before($user, $ability, $arguments));
         }
 
         if ((bool) config('pbac.register_octane_reset_listener', false)) {

@@ -52,14 +52,15 @@ Gate::allows('posts.update', $post);   // target-scoped grant
 Gate::inspect('posts.update');         // Response, carrying a trace when enabled
 ```
 
-The check resolves as: `Gate::before` → `PbacGate` → `PbacAuthorizer` → decision cache (keyed by
-actor + ability + eligible context type and ID + target morph/id) → `RolePermissionQuery`, which is the
-single source of truth for "does this actor have this permission, on this target, in this scope".
+PBAC evaluates applicable access policies on every Gate check, including for guests. Any denial
+wins. A policy can allow a managed permission even when the actor has no roles. If policies leave
+the decision open, PBAC checks the role decision cache and then `RolePermissionQuery`.
+`permissionNames()` lists only permissions from roles.
 
 ## The Gate fallback (the part that surprises people)
 
-`PbacAuthorizer::inspect()` returns `null` — not a denial — when no `Permission` row matches the
-ability. That is PBAC saying _"not my ability"_, so Laravel continues to its own gates and policies.
+An all-permission policy can deny an ability with no matching `Permission` row. Otherwise the
+configured fallback determines whether Laravel continues to its own gates and policies.
 
 | Config                                       | Effect                                                                                  |
 | :------------------------------------------- | :-------------------------------------------------------------------------------------- |

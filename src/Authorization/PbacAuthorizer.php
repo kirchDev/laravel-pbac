@@ -23,6 +23,7 @@ final class PbacAuthorizer implements Authorizer
         private readonly RolePermissionQuery $rolePermissionQuery,
         private readonly PbacManager $manager,
         private readonly PermissionResolver $permissions,
+        private readonly PolicyEvaluator $policies,
     ) {}
 
     public function inspect(mixed $actor, string $ability, array $arguments = []): ?Decision
@@ -30,8 +31,16 @@ final class PbacAuthorizer implements Authorizer
         $record = Target::modelFromArguments($arguments);
         $target = $record === null ? null : ModelIdentifier::fromModel($record);
         $context = $this->manager->currentContext();
+        $owner = $record instanceof HasPbacContext ? $record->pbacContext() : null;
+        $policy = $this->policies->inspect($actor, $ability, $arguments, $context, $record, $owner);
+        if ($policy !== null) {
+            $this->remember($policy);
+            $this->logDecision($actor, $ability, $policy);
+
+            return $policy;
+        }
+
         if ($context !== null && $record instanceof HasPbacContext) {
-            $owner = $record->pbacContext();
             if ($owner === null || $owner->getMorphClass() !== $context->getMorphClass() || (string) ModelIdentifier::persistedKey($owner) !== (string) ModelIdentifier::persistedKey($context)) {
                 $context = null;
             }
@@ -60,7 +69,7 @@ final class PbacAuthorizer implements Authorizer
     {
         $trace = new DecisionTrace;
 
-        if (! $actor instanceof Model) {
+        if ($actor !== null && ! $actor instanceof Model) {
             return Decision::deny('pbac.actor_not_model', $trace->add('actor_not_model'));
         }
 
@@ -74,7 +83,7 @@ final class PbacAuthorizer implements Authorizer
                 : Decision::deny('pbac.permission_not_found', $trace);
         }
 
-        $rolePermissionAllowed = $this->rolePermissionQuery->actorHasPermission($actor, $permission, $record, includeContext: $context !== null, trace: $trace, cacheable: $cacheable);
+        $rolePermissionAllowed = $actor instanceof Model && $this->rolePermissionQuery->actorHasPermission($actor, $permission, $record, includeContext: $context !== null, trace: $trace, cacheable: $cacheable);
         $trace->add('role_permission_query', [
             'allowed' => $rolePermissionAllowed,
             'targeted' => $record !== null,

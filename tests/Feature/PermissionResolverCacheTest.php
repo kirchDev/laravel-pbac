@@ -65,7 +65,7 @@ it('invalidates the cache when a permission is deleted mid-request', function ()
     expect($resolver->resolve('posts.delete'))->toBeNull();
 });
 
-it('avoids the permission lookup query on a second native-gate fallback within the same request', function () {
+it('checks only policies on a second native-gate fallback within the same request', function () {
     $user = User::query()->create(['name' => 'Native', 'email' => 'native@example.com']);
 
     // Force into the manage_existing_permissions_only=true flow.
@@ -78,7 +78,8 @@ it('avoids the permission lookup query on a second native-gate fallback within t
     $queries = DB::getQueryLog();
     DB::disableQueryLog();
 
-    expect($queries)->toBe([]);
+    expect($queries)->toHaveCount(1)
+        ->and($queries[0]['query'])->toContain('policy_has_permissions');
 });
 
 it('still recognises an existing permission after the cache was reset', function () {
