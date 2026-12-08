@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PermissionConditions;
+use KirchDev\Pbac\Relations\RolePermissionRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
 
 /**
@@ -68,7 +69,13 @@ class Role extends Model
         /** @var class-string<TRolePermissionModel> $rolePermissionModel */
         $rolePermissionModel = config('pbac.models.role_permission', RolePermission::class);
 
-        return ModelIdentifier::relationParent($this)->belongsToMany($permissionModel, $table, $rolePivot, $permissionPivot)
+        $permission = $this->newRelatedInstance($permissionModel);
+        $relation = new RolePermissionRelation(
+            $permission->newQuery(), ModelIdentifier::relationParent($this), $table,
+            $rolePivot, $permissionPivot, $this->getKeyName(), $permission->getKeyName(), __FUNCTION__,
+        );
+
+        return $relation
             ->using($rolePermissionModel)
             ->withPivot(['target_type', $targetMorphKey, 'condition']);
     }
@@ -108,16 +115,11 @@ class Role extends Model
         PermissionConditions::assertRegistered($when);
         $identifier = $target === null ? null : ModelIdentifier::fromModel($target);
         $permission = $this->resolvePermission($permission);
-        $relation = $this->permissions();
-        $relation->newPivot()->forceFill([
-            $relation->getForeignPivotKeyName() => $relation->getParent()->getAttribute($relation->getParentKeyName()),
-            $relation->getRelatedPivotKeyName() => $permission->getAttribute($relation->getRelatedKeyName()),
+        $this->permissions()->attach($permission, [
             'target_type' => $identifier?->type,
             config('pbac.column_names.target_morph_key', 'target_id') => $identifier?->id,
             'condition' => $when,
-        ])->save();
-        $this->resetPbacDecisionCache();
-        $relation->touchIfTouching();
+        ]);
 
         return $this;
     }

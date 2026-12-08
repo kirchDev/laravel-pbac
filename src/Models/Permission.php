@@ -7,6 +7,7 @@ namespace KirchDev\Pbac\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use KirchDev\Pbac\Authorization\DecisionCache;
+use KirchDev\Pbac\Relations\RolePermissionRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
 
 /**
@@ -47,7 +48,13 @@ class Permission extends Model
         /** @var class-string<TRolePermissionModel> $rolePermissionModel */
         $rolePermissionModel = config('pbac.models.role_permission', RolePermission::class);
 
-        return ModelIdentifier::relationParent($this)->belongsToMany($roleModel, $table, $permissionPivot, $rolePivot)
+        $role = $this->newRelatedInstance($roleModel);
+        $relation = new RolePermissionRelation(
+            $role->newQuery(), ModelIdentifier::relationParent($this), $table,
+            $permissionPivot, $rolePivot, $this->getKeyName(), $role->getKeyName(), __FUNCTION__,
+        );
+
+        return $relation
             ->using($rolePermissionModel)
             ->withPivot(['target_type', $targetMorphKey, 'condition']);
     }
