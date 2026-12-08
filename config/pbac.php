@@ -51,6 +51,7 @@ return [
         'permissions' => 'permissions',
         'role_has_permissions' => 'role_has_permissions',
         'model_has_roles' => 'model_has_roles',
+        'assignment_locks' => 'pbac_assignment_locks',
     ],
 
     /*

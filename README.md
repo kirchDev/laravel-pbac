@@ -171,6 +171,8 @@ A role can have several assignments in one context. Pass `onlyForRole` to remove
 $team->syncRoles([$viewer, ['role' => $editor, 'onlyForRole' => $lead]], context: $project);
 ```
 
+Concurrent role changes serialize per holder. PostgreSQL repeatable-read transactions and MariaDB transactions using snapshot isolation can reject a change when their snapshot predates another assignment. Catch Laravel's `DeadlockException` outside the transaction and retry the entire callback with a bounded number of attempts so all its work sees a fresh snapshot.
+
 ## 🧰 Console commands
 
 Bootstrapping the first administrator is a data operation, not a migration. Two always-registered commands cover it:

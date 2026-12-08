@@ -45,10 +45,12 @@ it('serializes competing replacements for the same holder even when their restri
     expect($team->roles()->pluck('only_for_role_id')->all())->toBe([$auditor->getKey()]);
 });
 
-it('uses current assignments when a caller already has an older MySQL read snapshot', function () {
-    if (! in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
-        $this->markTestSkipped('Exercises InnoDB repeatable-read snapshots.');
+it('applies the whole assignment change or retries the outer transaction on an older snapshot', function (bool $replace) {
+    $driver = DB::getDriverName();
+    if (! in_array($driver, ['pgsql', 'mysql', 'mariadb'], true)) {
+        $this->markTestSkipped('Exercises repeatable-read snapshots on independent database sessions.');
     }
+
     $team = Team::create(['name' => 'Team']);
     $project = Project::create(['name' => 'Project']);
     $viewer = Role::findOrCreate('viewer', Project::class);
@@ -56,15 +58,37 @@ it('uses current assignments when a caller already has an older MySQL read snaps
     $auditor = Role::findOrCreate('auditor', Team::class);
     config(['database.connections.competitor' => array_diff_key(DB::connection()->getConfig(), ['name' => true])]);
     $competingTeam = Team::on('competitor')->findOrFail($team->getKey());
-    $competingTeam->getConnection()->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-    $competingTeam->getConnection()->transaction(function () use ($team, $competingTeam, $project, $viewer, $lead, $auditor) {
-        expect($competingTeam->roles()->count())->toBe(0);
-        $team->assignRole($viewer, context: $project, onlyForRole: $lead);
-        $competingTeam->assignRole($viewer, context: $project, onlyForRole: $lead);
-        $competingTeam->syncRoles([['role' => $viewer, 'onlyForRole' => $auditor]], context: $project);
-    });
-    expect($team->roles()->pluck('only_for_role_id')->all())->toBe([$auditor->getKey()]);
-});
+    $other = $competingTeam->getConnection();
+    $other->statement($driver === 'pgsql' ? 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ' : 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+
+    $change = function () use ($replace, $other, $competingTeam, $project, $viewer, $lead, $auditor) {
+        $other->table('projects')->insert(['name' => 'Other outer work']);
+        if ($replace) {
+            $competingTeam->syncRoles([['role' => $viewer, 'onlyForRole' => $auditor]], context: $project);
+        } else {
+            $competingTeam->assignRole($viewer, context: $project, onlyForRole: $lead);
+        }
+    };
+    try {
+        $other->transaction(function () use ($change, $competingTeam, $team, $project, $viewer, $lead) {
+            expect($competingTeam->roles()->count())->toBe(0);
+            $team->assignRole($viewer, context: $project, onlyForRole: $lead);
+            $change();
+        });
+    } catch (DeadlockException $e) {
+        if ($driver === 'pgsql') {
+            expect($e->getPrevious()->getCode())->toEqual('40001');
+        } else {
+            expect($other->isMaria())->toBeTrue()
+                ->and($e->getPrevious()->errorInfo[1])->toBe(1020);
+        }
+        expect($team->roles()->pluck('only_for_role_id')->all())->toBe([$lead->getKey()])
+            ->and(Project::where('name', 'Other outer work')->exists())->toBeFalse();
+        $other->transaction($change);
+    }
+    expect($team->roles()->pluck('only_for_role_id')->all())->toBe([($replace ? $auditor : $lead)->getKey()])
+        ->and(Project::where('name', 'Other outer work')->count())->toBe(1);
+})->with(['sync' => true, 'assign' => false]);
 
 it('prevents a competing assignment while a role changes its context type', function (bool $restricted) {
     $driver = DB::getDriverName();

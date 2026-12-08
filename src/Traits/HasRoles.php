@@ -8,7 +8,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Database\SQLiteConnection;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Models\Role;
@@ -38,6 +37,8 @@ trait HasRoles
                 ->where(fn (Builder $held) => $held->where('model_type', $type)->where($modelKey, $id))
                 ->orWhere(fn (Builder $members) => $members->where('context_type', $type)->where('context_id', (string) $id))
                 ->delete();
+            $model->getConnection()->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))
+                ->where('holder', self::assignmentLockKey($type, $id))->delete();
             app(DecisionCache::class)->reset();
         });
     }
@@ -157,17 +158,22 @@ trait HasRoles
     {
         $connection = $this->getConnection();
         $connection->transaction(function () use ($connection, $change): void {
-            if ($connection instanceof SQLiteConnection) {
-                // SQLite has no row locks. Reserve the writer before taking a read snapshot.
-                $this->roles()->newPivotQuery()->whereRaw('0 = 1')->delete();
-            }
-            // The holder exists even when this context has no assignments to lock.
-            $this->newModelQuery()->whereKey($this->getKeyForSaveQuery())->lockForUpdate()->firstOrFail([$this->getKeyName()]);
+            // Updating a PBAC-owned row versions the whole set, even when it was empty in an older snapshot.
+            $id = $this->getKeyForSaveQuery();
+            $connection->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))->upsert(
+                ['holder' => self::assignmentLockKey($this->getMorphClass(), $id)], ['holder'], ['holder']
+            );
+            $this->newModelQuery()->whereKey($id)->lockForUpdate()->firstOrFail([$this->getKeyName()]);
             $change();
         });
         $this->resetPbacDecisionCache();
 
         return $this;
+    }
+
+    private static function assignmentLockKey(string $type, mixed $id): string
+    {
+        return hash('sha256', $type."\0".(string) $id);
     }
 
     public function hasRole(Role|string|int $role, bool $global = false, ?Model $context = null): bool
