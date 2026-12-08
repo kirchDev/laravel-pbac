@@ -168,7 +168,6 @@ return [
     */
 
     'trace' => [
-        'enabled' => false,
         'redact' => null,
         'log' => [
             'enabled' => false,

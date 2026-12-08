@@ -49,7 +49,7 @@ Always go through Laravel's authorization layer:
 $user->can('posts.update');
 Gate::allows('posts.update');
 Gate::allows('posts.update', $post);   // target-scoped grant
-Gate::inspect('posts.update');         // Response, carrying a trace when enabled
+Gate::inspect('posts.update');         // Response, with the reason of a denial as message()
 ```
 
 PBAC evaluates applicable access policies on every Gate check, including for guests. Any denial
@@ -89,8 +89,7 @@ $user->assignRole('support', global: true);
 
 ## Debugging a decision
 
-Set `pbac.trace.enabled` to `true` (local and tests only — traces are redacted in production by
-default) and read the trace off the response:
+Every decision has a reason and a trace. Read them right after the check:
 
 ```php
 $response = Gate::inspect('posts.update', $post);
@@ -100,7 +99,7 @@ Pbac::lastDecision()?->trace()->formatted(); // 'role_permission_query(allowed=1
 Pbac::lastDecision()?->trace()->visible();   // structured entries
 ```
 
-The reason code on the `Response` is available whether or not tracing is on. The unredacted trace
+The `Response` carries the reason only for a denial. The unredacted trace
 shows the granting context's morph type and ID. In production the trace
 context is redacted by default; `Pbac::withUnredactedTrace(fn () => ...)` lifts that for one block.
 `pbac.trace.log.enabled` writes decisions to the logger instead; `trace.log.on` picks `deny`
@@ -118,5 +117,6 @@ context is redacted by default; `Pbac::withUnredactedTrace(fn () => ...)` lifts 
   permissions and role-permission pivots also clear it. A relationship attachment that saves a new
   pivot fires its model events. Raw pivot writes bypass these events and can leave cached decisions
   stale. Conditional grants are evaluated on every check.
-- Deleting a `Role` or `Permission` cascades to the pivot tables; deleting a host model does **not**
-  (the morph side has no foreign key). Assert that clean-up yourself if the application relies on it.
+- Deleting a `Role` or `Permission` cascades to the pivot tables. Deleting a `HasRoles` model through
+  Eloquent removes its assignments and the roles and policies of its context. Bulk deletes, quiet
+  deletes and raw SQL do **not** (the morph side has no foreign key), so clean up in the same transaction.
