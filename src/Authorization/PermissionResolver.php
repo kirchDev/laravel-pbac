@@ -63,6 +63,19 @@ final class PermissionResolver implements Resettable
         }
     }
 
+    public static function invalidateAfterWrite(Model $permission): void
+    {
+        foreach ([self::class, DecisionCache::class] as $cache) {
+            if (app()->resolved($cache)) {
+                app($cache)->reset();
+            }
+        }
+        // A hard delete also removes this permission's stored policy links.
+        if (! $permission->exists && app()->resolved(PolicyStore::class)) {
+            app(PolicyStore::class)->reset();
+        }
+    }
+
     public function flush(): void
     {
         $this->resolved = new WeakMap;

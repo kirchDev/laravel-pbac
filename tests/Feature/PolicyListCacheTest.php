@@ -88,20 +88,21 @@ it('bypasses the policy list inside transactions and discards rolled-back policy
     expect(Gate::forUser(null)->allows('read'))->toBeTrue();
 });
 
-it('immediately follows changes to a linked permission', function () {
+it('immediately follows changes to a linked permission', function (bool $quiet) {
     Schema::enableForeignKeyConstraints();
     $permission = Permission::findOrCreate('old-name');
     Pbac::policies()->save('reader', 'guests', permissions: ['old-name']);
     expect(Gate::forUser(null)->allows('old-name'))->toBeTrue()
         ->and(Gate::forUser(null)->allows('new-name'))->toBeFalse();
-    $permission->update(['name' => 'new-name']);
+    $permission->name = 'new-name';
+    $quiet ? $permission->saveQuietly() : $permission->save();
     expect(Gate::forUser(null)->allows('old-name'))->toBeFalse()
         ->and(Gate::forUser(null)->allows('new-name'))->toBeTrue();
     $id = $permission->getKey();
-    $permission->delete();
+    $quiet ? $permission->deleteQuietly() : $permission->delete();
     Permission::unguarded(fn () => Permission::create(['id' => $id, 'name' => 'new-name']));
     expect(Gate::forUser(null)->allows('new-name'))->toBeFalse();
-});
+})->with(['with model events' => false, 'without model events' => true]);
 
 it('retries policy discovery after failing closed', function () {
     Permission::findOrCreate('read');

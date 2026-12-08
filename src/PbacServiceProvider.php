@@ -17,6 +17,7 @@ use KirchDev\Pbac\Console\PolicyCommand;
 use KirchDev\Pbac\Console\RevokeRoleCommand;
 use KirchDev\Pbac\Contracts\Authorizer;
 use KirchDev\Pbac\Gate\PbacGate;
+use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
@@ -108,19 +109,10 @@ class PbacServiceProvider extends PackageServiceProvider
     {
         /** @var class-string<Model> $permissionModel */
         $permissionModel = (string) config('pbac.models.permission');
-
-        $flush = static function (Model $permission): void {
-            if (app()->resolved(PermissionResolver::class)) {
-                app(PermissionResolver::class)->flush();
-            }
-            // A hard delete also removes this permission's stored policy links.
-            if (! $permission->exists && app()->resolved(PolicyStore::class)) {
-                app(PolicyStore::class)->reset();
-            }
-        };
-
-        $permissionModel::saved($flush);
-        $permissionModel::deleted($flush);
+        if (! is_a($permissionModel, Permission::class, true)) {
+            $permissionModel::saved(PermissionResolver::invalidateAfterWrite(...));
+            $permissionModel::deleted(PermissionResolver::invalidateAfterWrite(...));
+        }
     }
 
     /**
