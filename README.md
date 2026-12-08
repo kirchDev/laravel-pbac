@@ -18,7 +18,7 @@
 ---
 
 ```php
-Pbac::withOrganisation($org->id, fn () => $user->can('members.invite')); // ✅
+Pbac::inContext($org, fn () => $user->can('members.invite')); // ✅
 ```
 
 That's it. Tenant-aware authorization in one line, native Laravel `Gate` semantics, no manual scope plumbing.
@@ -71,7 +71,7 @@ $role->permissions()->attach(
     Permission::create(['name' => 'posts.update'])
 );
 
-$user->assignRole($role);
+$user->assignRole($role, global: true);
 
 $user->can('posts.update');     // ✅ true
 Gate::allows('posts.update');   // ✅ true (same plumbing)
@@ -81,7 +81,7 @@ Gate::inspect('posts.update');  // ✅ Response with trace (if enabled)
 ## ✨ Features
 
 - **🎭 Roles & permissions** — plain Eloquent models you can swap out for your own (UUID / ULID / int keys).
-- **🏢 Organisation/tenant scoping** — first-class, with a pluggable `OrganisationResolver`.
+- **🏢 Model contexts** — scope assignments to a project, team or another Eloquent model.
 - **🚪 Native `Gate` integration** — `$user->can()`, `Gate::allows()`, `Gate::inspect()` all Just Work, with fallback to native Laravel gates.
 - **⚡ Per-request decision cache** — repeated checks within a request are free. Auto-invalidates on role/permission mutations.
 - **🔍 Decision trace** — opt-in audit trail of _why_ a check returned what it did. Redacted in production by default.
@@ -91,71 +91,25 @@ Gate::inspect('posts.update');  // ✅ Response with trace (if enabled)
 
 ## 🏢 Multi-tenant authorization
 
-Enable organisation scoping:
+A role belongs to one context type or is global. The assignment identifies the individual context model. The same role definition serves every project.
 
 ```php
-// config/pbac.php
-'organisation' => [
-    'enabled' => true,
-    'resolver' => \KirchDev\Pbac\Organisation\DefaultOrganisationResolver::class,
-],
-```
-
-Scope authorization for the current request:
-
-```php
+use App\Models\Project;
 use KirchDev\Pbac\Facades\Pbac;
 
-Pbac::withOrganisation($organisation->id, function () use ($user) {
-    $user->can('members.invite'); // checked against org-bound roles
-    $user->can('billing.view');   // …same scope
-});
+$roles = config('pbac.models.role');
+$roles::findOrCreate('editor', Project::class)->givePermissionTo('posts.update');
+$user->assignRole('editor', context: $project);
 
-// Global checks — no active org
-Pbac::withoutOrganisation(fn () => $user->can('admin.impersonate'));
+Pbac::inContext($project, fn () => $user->can('posts.update', $post));
+Pbac::setContext($project); // until the context changes or the request ends
+$user->syncRoles(['editor']); // replaces assignments in this project
+Pbac::setContext(null);
 ```
 
-The decision cache resets on scope enter/exit, so checks **never bleed across tenants**.
+Global roles contribute in every context. Use `global: true` to assign, remove or sync them. A context-specific operation looks up the role by name and context type. A mutation without a supplied or active context requires the global flag. Entering and leaving `inContext()` resets the decision cache and restores the previous context even when a callback throws.
 
-<details>
-<summary>Assigning global roles when org scoping is enabled</summary>
-
-To prevent silent mis-targeting, role **mutations** by name refuse to resolve a global role unless the caller signals intent. Pass `global: true`, or wrap the call in `Pbac::withoutOrganisation()` and assign by `Role` instance:
-
-```php
-$user->assignRole('superadmin', global: true);
-$user->removeRole('superadmin', global: true);
-$user->syncRoles(['superadmin', 'support_lead'], global: true);
-$user->hasRole('superadmin', global: true);
-
-// Equivalent for arbitrary mixed batches:
-$role = Role::findOrCreate('superadmin');
-Pbac::withoutOrganisation(fn () => $user->assignRole($role));
-```
-
-Inside an active organisation scope, `$user->assignRole('owner')` resolves the org-scoped row only — global rows with the same name are deliberately invisible to mutations without the explicit flag.
-
-</details>
-
-<details>
-<summary>Bring your own resolver</summary>
-
-Bring your own resolver (e.g. backed by a tenancy package or route binding):
-
-```php
-final class TenantRouteResolver implements \KirchDev\Pbac\Contracts\OrganisationResolver
-{
-    public function getOrganisationId(): int|string|null
-    {
-        return request()->route('organisation')?->getKey();
-    }
-    // …setOrganisationId, clearOrganisationId
-}
-```
-
-Wire it via `pbac.organisation.resolver`.
-
-</details>
+A target model can implement `KirchDev\Pbac\Contracts\HasPbacContext` and return its owning model from `pbacContext(): ?Model`. When its owner differs from the active context, only global roles count. Models without this contract accept grants from the active context.
 
 ## 🧰 Console commands
 
@@ -166,7 +120,7 @@ Bootstrapping the first administrator is a data operation, not a migration. Two 
 php artisan pbac:role:assign 1 superadmin --global
 
 # Grant an organisation-bound role, looking the target up by email
-php artisan pbac:role:assign ops@example.com owner --organisation=42 --column=email
+php artisan pbac:role:assign ops@example.com owner --context-type='App\Models\Organisation' --context-id=42 --column=email
 
 # Take it away again
 php artisan pbac:role:revoke 1 superadmin --global
@@ -175,17 +129,17 @@ php artisan pbac:role:revoke 1 superadmin --global
 <details>
 <summary>All command options</summary>
 
-| Option           | What it does                                                                                                     |
-| :--------------- | :--------------------------------------------------------------------------------------------------------------- |
-| `--global`       | Target the global role. Required when organisation scoping is on and the role is not organisation-bound.         |
-| `--organisation` | Target the role bound to this organisation. Mutually exclusive with `--global`.                                  |
-| `--model`        | Fully qualified target model class. Overrides `pbac.models.default_model` and the default guard's auth provider. |
-| `--column`       | Column to look the identifier up on. Defaults to the primary key.                                                |
+| Option                           | What it does                                                                                                     |
+| :------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
+| `--global`                       | Target a global role.                                                                                            |
+| `--context-type`, `--context-id` | Select a context by model class or morph alias and primary key.                                                  |
+| `--model`                        | Fully qualified target model class. Overrides `pbac.models.default_model` and the default guard's auth provider. |
+| `--column`                       | Column to look the identifier up on. Defaults to the primary key.                                                |
 
 </details>
 
 > [!IMPORTANT]
-> **Scope is never inferred.** While `pbac.organisation.enabled` is on, exactly one of `--global` / `--organisation=` is required — a forgotten flag must not silently grant a global role in production. With the feature off, neither flag applies.
+> Supply `--global` or both context options.
 
 Both commands write through the `HasRoles` trait, so they inherit its strict scope resolution and decision-cache reset; a target model that does not use the trait is rejected rather than written at pivot level. After the change they print the target's resulting role set, which is the verification a bootstrap call needs. An ambiguous `--column` lookup is refused rather than resolved to the first match.
 
@@ -272,25 +226,32 @@ The host-model side is polymorphic (`model_type` + `model_id`), so no FK enforce
 
 `config/pbac.php` is heavily parameterised — see the file for inline docs. Most common knobs:
 
-| Key                                  | What it controls                                                                                         |
-| :----------------------------------- | :------------------------------------------------------------------------------------------------------- |
-| `models.*`                           | Swap any of the 4 Eloquent models (Role / Permission / RoleAssignment / RolePermission).                 |
-| `table_names.*`                      | Override defaults if they collide with existing tables.                                                  |
-| `keys.*`                             | `id` / `uuid` / `ulid` for primary keys, model morphs, target morphs, org FK. Set **before** migrations. |
-| `column_names.*`                     | Pivot and morph key column names (handy for UUID setups).                                                |
-| `organisation.enabled` / `.resolver` | Toggle multi-tenancy, plug a custom resolver.                                                            |
-| `gate.fallback_to_laravel_gates`     | Whether unmatched abilities fall back to native Laravel gates.                                           |
-| `trace.enabled`                      | Capture per-decision explanations. Redacted in prod by default.                                          |
-| `cache.*`                            | Reserved — decisions are always cached per request, and no code reads these keys yet.                    |
-| `register_octane_reset_listener`     | Reset scoped state at Octane worker boundaries.                                                          |
+| Key                              | What it controls                                                                                 |
+| :------------------------------- | :----------------------------------------------------------------------------------------------- |
+| `models.*`                       | Swap any of the 4 Eloquent models (Role / Permission / RoleAssignment / RolePermission).         |
+| `table_names.*`                  | Override defaults if they collide with existing tables.                                          |
+| `keys.*`                         | `id` / `uuid` / `ulid` for primary keys, model morphs, target morphs. Set **before** migrations. |
+| `column_names.*`                 | Pivot and morph key column names (handy for UUID setups).                                        |
+| `gate.fallback_to_laravel_gates` | Whether unmatched abilities fall back to native Laravel gates.                                   |
+| `trace.enabled`                  | Capture per-decision explanations. Redacted in prod by default.                                  |
+| `cache.*`                        | Reserved — decisions are always cached per request, and no code reads these keys yet.            |
+| `register_octane_reset_listener` | Reset scoped state at Octane worker boundaries.                                                  |
 
 ## 🔁 Migrating from `spatie/laravel-permission`
 
 Coming from `spatie/laravel-permission`? See the dedicated guide for schema, API,
-and multi-tenancy differences plus a copy-pasteable data-migration script:
+and multi-tenancy differences and the built-in import command:
 [docs/1.guides/1.migrate-from-spatie-laravel-permission.md](docs/1.guides/1.migrate-from-spatie-laravel-permission.md).
 
 ## ⬆️ Upgrading
+
+### Upgrading from organisation roles
+
+1. Back up the database, put role and permission writes on hold, and publish the package migrations. Keep previously published migrations in place.
+2. Open the new `scope_role_assignments_to_contexts` migration. Set `$legacyContextModel` to your organisation model class if you have organisation roles. If you used a custom organisation foreign key, set `$legacyScopeColumn` to its column name. Keep the existing table names and key configuration until the migration completes.
+3. Run `php artisan migrate`. The migration compares the permission IDs and target bindings for every same-name group of organisation roles. It lists all conflicting names before changing schema or data. Reconcile conflicting role definitions, then rerun the migration.
+4. Same-name organisation roles with identical grants merge under the **lowest existing ID**. Each assignment retains its organisation as its context. Global roles retain their IDs and permissions. If IDs 4 and 5 were organisation copies of `editor` and 9 was global, 4 and 9 survive. Update any role IDs stored by your application outside the package tables.
+5. Replace organisation resolver calls with `Pbac::setContext($model)` or `Pbac::inContext($model, $callback)`, update CLI invocations to use the context options above, and remove the old organisation configuration. Restoring merged roles and their identifiers requires the pre-upgrade backup.
 
 <details>
 <summary>Migrations are publish-only (breaking)</summary>

@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace KirchDev\Pbac\Traits;
 
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Models\RoleAssignment;
+use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
+use KirchDev\Pbac\Support\ModelIdentifier;
 
 /**
  * @template TRoleModel of Role = Role
@@ -32,7 +35,7 @@ trait HasRoles
         $roleAssignmentModel = config('pbac.models.role_assignment', RoleAssignment::class);
 
         return $this->morphToMany($roleModel, 'model', $table, $modelMorphKey, $rolePivot)
-            ->using($roleAssignmentModel);
+            ->using($roleAssignmentModel)->withPivot('context_type', 'context_id');
     }
 
     /**
@@ -43,186 +46,130 @@ trait HasRoles
         return app(RolePermissionQuery::class)->untargetedPermissionNamesFor($this);
     }
 
-    public function assignRole(Role|string|int $role, bool $global = false): static
+    public function assignRole(Role|string|int $role, bool $global = false, ?Model $context = null): static
     {
-        return $this->assignRoles($role, global: $global);
+        return $this->assignRoles($role, global: $global, context: $context);
     }
 
-    /**
-     * @param  Role|string|int  ...$roles
-     */
-    public function assignRoles(Role|string|int|bool ...$roles): static
+    public function assignRoles(Model|string|int|bool|null ...$roles): static
     {
-        [$roles, $global] = $this->extractGlobalFlag($roles);
-
-        if ($roles === []) {
-            return $this;
-        }
-
-        $keys = $this->resolveRoleKeys($roles, $global);
-
-        $this->roles()->syncWithoutDetaching($keys);
+        [$roles, $context] = $this->assignmentArguments($roles);
+        $this->rolesIn($context)->syncWithoutDetachingOrFail($this->resolveRoleKeys($roles, $context));
         $this->resetPbacDecisionCache();
 
         return $this;
     }
 
-    public function removeRole(Role|string|int $role, bool $global = false): static
+    public function removeRole(Role|string|int $role, bool $global = false, ?Model $context = null): static
     {
-        return $this->removeRoles($role, global: $global);
+        return $this->removeRoles($role, global: $global, context: $context);
     }
 
-    /**
-     * @param  Role|string|int  ...$roles
-     */
-    public function removeRoles(Role|string|int|bool ...$roles): static
+    public function removeRoles(Model|string|int|bool|null ...$roles): static
     {
-        [$roles, $global] = $this->extractGlobalFlag($roles);
-
-        if ($roles === []) {
-            return $this;
-        }
-
-        $keys = $this->resolveRoleKeys($roles, $global);
-
-        $this->roles()->detach($keys);
+        [$roles, $context] = $this->assignmentArguments($roles);
+        $this->rolesIn($context)->detachOrFail($this->resolveRoleKeys($roles, $context));
         $this->resetPbacDecisionCache();
 
         return $this;
+    }
+
+    /** @param iterable<Role|string|int> $roles */
+    public function syncRoles(iterable $roles, bool $global = false, ?Model $context = null): static
+    {
+        $scope = $this->assignmentContext($global, $context);
+        $this->rolesIn($scope)->syncOrFail($this->resolveRoleKeys($roles, $scope));
+        $this->resetPbacDecisionCache();
+
+        return $this;
+    }
+
+    public function hasRole(Role|string|int $role, bool $global = false, ?Model $context = null): bool
+    {
+        try {
+            $scope = $this->assignmentContext($global, $context);
+            $keys = $this->resolveRoleKeys([$role], $scope);
+        } catch (InvalidArgumentException|ModelNotFoundException) {
+            return false;
+        }
+
+        return $this->rolesIn($scope)->whereKey($keys)->exists();
+    }
+
+    /**
+     * @param  array<int|string,Model|string|int|bool|null>  $roles
+     * @return array{list<Role|string|int>, ?ModelIdentifier}
+     */
+    private function assignmentArguments(array $roles): array
+    {
+        $context = $roles['context'] ?? null;
+        $global = $roles['global'] ?? false;
+        unset($roles['global'], $roles['context']);
+        if (! is_bool($global) || ($context !== null && ! $context instanceof Model)) {
+            throw new InvalidArgumentException('Expected a boolean global flag and a model context.');
+        }
+        foreach ($roles as $role) {
+            if (! $role instanceof Role && ! is_string($role) && ! is_int($role)) {
+                throw new InvalidArgumentException('Expected a role, role name or role key.');
+            }
+        }
+
+        /** @var list<Role|string|int> $list */
+        $list = array_values($roles);
+
+        return [$list, $this->assignmentContext($global, $context)];
+    }
+
+    private function assignmentContext(bool $global, ?Model $context): ?ModelIdentifier
+    {
+        if ($global) {
+            if ($context !== null) {
+                throw new InvalidArgumentException('Pass either a context or global: true.');
+            }
+
+            return null;
+        }
+
+        $context ??= app(PbacManager::class)->currentContext();
+        if ($context === null) {
+            throw new InvalidArgumentException('No active context. Pass a context or global: true.');
+        }
+
+        return ModelIdentifier::fromModel($context);
+    }
+
+    /** @return MorphToMany<TRoleModel, $this, TRoleAssignmentModel, 'pivot'> */
+    private function rolesIn(?ModelIdentifier $context): MorphToMany
+    {
+        $roles = $this->roles();
+
+        return $context === null
+            ? $roles->wherePivotNull('context_type')->wherePivotNull('context_id')
+            : $roles->withPivotValue(['context_type' => $context->type, 'context_id' => (string) $context->id]);
     }
 
     /**
      * @param  iterable<Role|string|int>  $roles
-     */
-    public function syncRoles(iterable $roles, bool $global = false): static
-    {
-        $list = is_array($roles) ? $roles : iterator_to_array($roles, preserve_keys: false);
-
-        $keys = $list === [] ? [] : $this->resolveRoleKeys($list, $global);
-
-        $relation = $this->roles();
-        $organisationEnabled = (bool) config('pbac.organisation.enabled', false);
-        $organisationId = $organisationEnabled && ! $global ? app(OrganisationResolver::class)->getOrganisationId() : null;
-
-        if ($organisationEnabled && ($global || $organisationId !== null)) {
-            $model = $relation->getRelated();
-            $scopedRoles = $model->newQuery()
-                ->where(config('pbac.column_names.organisation_foreign_key', 'organisation_id'), $organisationId)
-                ->select($model->getKeyName());
-
-            $relation->wherePivotIn($relation->getRelatedPivotKeyName(), clone $scopedRoles);
-            if ($keys !== []) {
-                $keys = $scopedRoles->whereKey($keys)->pluck($model->getKeyName())->all();
-            }
-        }
-
-        $relation->syncOrFail($keys);
-        $this->resetPbacDecisionCache();
-
-        return $this;
-    }
-
-    public function hasRole(Role|string|int $role, bool $global = false): bool
-    {
-        try {
-            $role = $this->resolveRole($role, $global);
-        } catch (InvalidArgumentException) {
-            return false;
-        }
-
-        return $this->roles()->whereKey($role->getKey())->exists();
-    }
-
-    /**
-     * Extract a trailing named-style `global: true` argument from the variadic role list.
-     *
-     * The variadic API needs to keep accepting plain Role/string/int values while also
-     * supporting `assignRoles(...$roles, global: true)`. PHP places the named arg at the
-     * end of the variadic array; we peel it off here.
-     *
-     * @param  array<Role|string|int|bool>  $roles
-     * @return array{0: array<Role|string|int>, 1: bool}
-     */
-    private function extractGlobalFlag(array $roles): array
-    {
-        if (array_key_exists('global', $roles)) {
-            $flag = (bool) $roles['global'];
-            unset($roles['global']);
-
-            /** @var array<Role|string|int> $roles */
-            return [array_values($roles), $flag];
-        }
-
-        /** @var array<Role|string|int> $roles */
-        return [$roles, false];
-    }
-
-    /**
-     * @param  array<Role|string|int>  $roles
      * @return list<int|string>
      */
-    private function resolveRoleKeys(array $roles, bool $global = false): array
+    private function resolveRoleKeys(iterable $roles, ?ModelIdentifier $scope): array
     {
+        $model = $this->roles()->getRelated();
         $keys = [];
-
         foreach ($roles as $role) {
-            $keys[] = $this->resolveRole($role, $global)->getKey();
+            $query = $model->newQuery()->where('context_type', $scope?->type);
+            if ($role instanceof Role || is_int($role)) {
+                $found = $query->whereKey($role instanceof Role ? $role->getKey() : $role)->firstOrFail();
+            } else {
+                $found = $query->where('name', $role)->first();
+                if ($found === null) {
+                    throw new InvalidArgumentException("Role [{$role}] not found in the selected context type.");
+                }
+            }
+            $keys[] = $found->getKey();
         }
 
         return array_values(array_unique($keys, SORT_REGULAR));
-    }
-
-    private function resolveRole(Role|string|int $role, bool $global = false): Role
-    {
-        if ($role instanceof Role) {
-            return $role;
-        }
-
-        /** @var class-string<Role> $roleModel */
-        $roleModel = config('pbac.models.role', Role::class);
-
-        if (is_int($role)) {
-            return $roleModel::query()->findOrFail($role);
-        }
-
-        $organisationEnabled = (bool) config('pbac.organisation.enabled', false);
-        $organisationForeignKey = config('pbac.column_names.organisation_foreign_key', 'organisation_id');
-        $organisationId = app(OrganisationResolver::class)->getOrganisationId();
-
-        // Strict scope resolution to avoid name-collision footguns:
-        //   - org feature disabled:   query by name only.
-        //   - global: true:           force organisation_id IS NULL, ignoring the resolver.
-        //   - global: false:          require an active organisation; otherwise throw.
-        // Authorization itself unions global and org-scoped grants via RolePermissionQuery;
-        // this lookup intentionally never falls back across scopes.
-        $query = $roleModel::query()->where('name', $role);
-
-        if ($organisationEnabled) {
-            if ($global) {
-                $query->whereNull($organisationForeignKey);
-            } else {
-                if ($organisationId === null) {
-                    throw new InvalidArgumentException(
-                        "Refusing to resolve role [{$role}]: no active organisation. "
-                            .'Pass `global: true` to target a global role explicitly, or wrap the call in Pbac::withOrganisation(...).'
-                    );
-                }
-
-                $query->where($organisationForeignKey, $organisationId);
-            }
-        }
-
-        $found = $query->first();
-
-        if ($found === null) {
-            $scope = $organisationEnabled
-                ? ' (organisation: '.($global ? 'global' : (string) $organisationId).')'
-                : '';
-
-            throw new InvalidArgumentException("Role [{$role}] not found".$scope.'.');
-        }
-
-        return $found;
     }
 
     private function resetPbacDecisionCache(): void

@@ -31,24 +31,20 @@ it('hashes a stable cache key even when the actor is not a Model', function () {
     expect($second->reason())->toBe('pbac.actor_not_model');
 });
 
-it('throws with the global-scope message when no organisation is enabled', function () {
-    config()->set('pbac.organisation.enabled', false);
-
+it('throws with the global-scope message for a missing global role', function () {
     $user = User::query()->create(['name' => 'GlobalOnly', 'email' => 'global-only@example.com']);
 
-    expect(fn () => $user->assignRole('phantom'))
-        ->toThrow(InvalidArgumentException::class, 'Role [phantom] not found.');
+    expect(fn () => $user->assignRole('phantom', global: true))
+        ->toThrow(InvalidArgumentException::class, 'Role [phantom] not found in the selected context type.');
 });
 
-it('runs RolePermissionQuery without the organisation predicate when the feature is off', function () {
-    config()->set('pbac.organisation.enabled', false);
-
+it('runs RolePermissionQuery without an active context', function () {
     $user = User::query()->create(['name' => 'NoOrg', 'email' => 'noorg@example.com']);
     $role = Role::findOrCreate('reader');
     $role->givePermissionTo('posts.read');
 
     /** @var Model $user */
-    $user->assignRole($role);
+    $user->assignRole($role, global: true);
 
     /** @var RolePermissionQuery $query */
     $query = app(RolePermissionQuery::class);

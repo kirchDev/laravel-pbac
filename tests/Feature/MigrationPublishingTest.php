@@ -167,12 +167,13 @@ it('offers every package migration under the publish tag', function () {
         '0001_01_01_000002_create_permissions_table.php',
         '0001_01_01_000003_create_role_has_permissions_table.php',
         '0001_01_01_000004_create_model_has_roles_table.php',
+        '0001_01_01_000005_scope_role_assignments_to_contexts.php',
     ]);
 
     foreach ($published as $source => $target) {
         expect(is_file($source))->toBeTrue()
             ->and(dirname(normalisePath($target)))->toBe(database_path('migrations'))
-            ->and(basename($target))->toMatch('/^\d{4}_\d{2}_\d{2}_\d{6}_create_\w+_table\.php$/');
+            ->and(basename($target))->toMatch('/^\d{4}_\d{2}_\d{2}_\d{6}_\w+\.php$/');
     }
 });
 
@@ -189,6 +190,7 @@ it('publishes the migrations in dependency order', function () {
         'create_permissions_table.php',
         'create_role_has_permissions_table.php',
         'create_model_has_roles_table.php',
+        'scope_role_assignments_to_contexts.php',
     ]);
 });
 
@@ -198,7 +200,7 @@ it('names every source migration with a timestamp prefix the publish strips', fu
     // the package path, where an unprefixed name would run before create_roles_table exists.
     // The date is Laravel's own sentinel: it orders, it does not claim a day.
     foreach (packageMigrationSources() as $source) {
-        expect(basename($source))->toMatch('/^0001_01_01_\d{6}_create_\w+_table\.php$/');
+        expect(basename($source))->toMatch('/^0001_01_01_\d{6}_\w+\.php$/');
     }
 });
 

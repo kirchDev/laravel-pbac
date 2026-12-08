@@ -1,6 +1,6 @@
 # kirchdev/laravel-pbac
 
-A Composer **library**, not an app: policy-based access control for Laravel 13 on PHP 8.4+ — roles, permissions, organisation scoping, `Gate` integration, a per-request decision cache. There is no host app; tests run on `orchestra/testbench` (SQLite locally, PostgreSQL too in CI).
+A Composer **library**, not an app: policy-based access control for Laravel 13 on PHP 8.4+ — roles, permissions, model context scoping, `Gate` integration, a per-request decision cache. There is no host app; tests run on `orchestra/testbench` (SQLite locally, PostgreSQL too in CI).
 
 ## Commands
 
@@ -12,14 +12,14 @@ A Composer **library**, not an app: policy-based access control for Laravel 13 o
 ## Architecture
 
 - `src/PbacServiceProvider.php` wires everything: `scoped` bindings, the `Gate::before` hook into `PbacGate`, the Octane reset listeners (`pbac.register_octane_reset_listener`).
-- A check runs `PbacGate` → `Authorizer` (`PbacAuthorizer`) → `DecisionCache`, keyed on actor + ability + organisation id + target → `RolePermissionQuery::actorHasPermission()`, the single source of truth.
-- Organisation scope sits behind `Contracts\OrganisationResolver`, swappable via `pbac.organisation.resolver`.
+- A check runs `PbacGate` → `Authorizer` (`PbacAuthorizer`) → `DecisionCache`, keyed on actor + ability + effective context type and id + target → `RolePermissionQuery::actorHasPermission()`, the single source of truth.
+- `PbacManager` holds the active context. Targets can expose their owner through `Contracts\HasPbacContext`.
 - Resolve models through `config('pbac.models.*')`, never by class name.
 - `HasRoles` stays agnostic to int/uuid/ulid keys: read `pbac.column_names.*` and `pbac.keys.*`.
 
 ## Things that are easy to get wrong
 
-- `PbacManager::withOrganisation()` / `withoutOrganisation()` reset the `DecisionCache` on enter **and** exit. That reset is the tenant isolation — keep it.
+- `PbacManager::inContext()` resets the `DecisionCache` on enter **and** exit. That reset is the tenant isolation — keep it.
 - A new stateful service is `scoped`, never `singleton`, and implements `Contracts\Resettable` if it caches.
 - `PbacAuthorizer::inspect()` returning `null` means "not managed, Laravel decides" (`pbac.gate.manage_existing_permissions_only`) — never deny.
 - `pbac.keys.*` must be set before the published migrations run; they read config at run time.

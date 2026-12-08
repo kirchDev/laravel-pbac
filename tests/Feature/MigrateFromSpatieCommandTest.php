@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use KirchDev\Pbac\Console\MigrateFromSpatieCommand;
+use KirchDev\Pbac\Tests\Fixtures\Project;
 
 beforeEach(function () {
     // Move the PBAC tables aside so the source defaults (`roles`, `permissions`, …) are free for Spatie fixtures.
@@ -106,6 +107,7 @@ function seedSpatieFixture(): void
         ['role_id' => 1, 'permission_id' => 1],
         ['role_id' => 1, 'permission_id' => 2],
         ['role_id' => 2, 'permission_id' => 1],
+        ['role_id' => 3, 'permission_id' => 1],
     ]);
 
     DB::table('model_has_roles')->insert([
@@ -121,7 +123,7 @@ function seedSpatieFixture(): void
 it('dry-runs the migration without persisting anything', function () {
     seedSpatieFixture();
 
-    $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true])
+    $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true, '--team-model' => Project::class])
         ->assertSuccessful();
 
     expect(DB::table('pbac_permissions')->count())->toBe(0)
@@ -133,27 +135,27 @@ it('dry-runs the migration without persisting anything', function () {
 it('migrates permissions, roles, grants, and assignments when --commit is set', function () {
     seedSpatieFixture();
 
-    $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true, '--commit' => true])
+    $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true])
         ->assertSuccessful();
 
     expect(DB::table('pbac_permissions')->count())->toBe(3)
-        ->and(DB::table('pbac_roles')->count())->toBe(3)
+        ->and(DB::table('pbac_roles')->count())->toBe(2)
         ->and(DB::table('pbac_role_has_permissions')->count())->toBe(3)
         ->and(DB::table('pbac_model_has_roles')->count())->toBe(2);
 
-    expect(DB::table('pbac_roles')->where('name', 'editor')->where('organisation_id', 1)->exists())->toBeTrue()
-        ->and(DB::table('pbac_roles')->where('name', 'editor')->where('organisation_id', 2)->exists())->toBeTrue()
-        ->and(DB::table('pbac_roles')->where('name', 'admin')->whereNull('organisation_id')->exists())->toBeTrue();
+    expect(DB::table('pbac_roles')->where('name', 'editor')->where('context_type', Project::class)->value('id'))->toBe(2)
+        ->and(DB::table('pbac_model_has_roles')->where('role_id', 2)->where('context_type', Project::class)->value('context_id'))->toBe('1')
+        ->and(DB::table('pbac_roles')->where('name', 'admin')->whereNull('context_type')->value('id'))->toBe(1);
 });
 
 it('is idempotent — running --commit twice produces the same end state', function () {
     seedSpatieFixture();
 
-    $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true, '--commit' => true])->assertSuccessful();
-    $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true, '--commit' => true])->assertSuccessful();
+    $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true])->assertSuccessful();
+    $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true])->assertSuccessful();
 
     expect(DB::table('pbac_permissions')->count())->toBe(3)
-        ->and(DB::table('pbac_roles')->count())->toBe(3)
+        ->and(DB::table('pbac_roles')->count())->toBe(2)
         ->and(DB::table('pbac_role_has_permissions')->count())->toBe(3)
         ->and(DB::table('pbac_model_has_roles')->count())->toBe(2);
 });
@@ -180,16 +182,24 @@ it('namespaces ability names by guard when --guard-prefix is set', function () {
 it('collapses direct user permissions into per-user roles when requested', function () {
     seedSpatieFixture();
 
+    DB::table('model_has_permissions')->insert([
+        ['permission_id' => 1, 'team_id' => 2, 'model_type' => 'App\\Models\\User', 'model_id' => 30],
+        ['permission_id' => 1, 'team_id' => null, 'model_type' => 'App\\Models\\User', 'model_id' => 30],
+    ]);
+
     $this->artisan('pbac:migrate-from-spatie', [
-        '--with-teams' => true,
+        '--with-teams' => true, '--team-model' => Project::class,
         '--collapse-direct-permissions' => true,
         '--commit' => true,
     ])->assertSuccessful();
 
-    $userRole = DB::table('pbac_roles')->where('name', 'user:30')->first();
+    $userRole = DB::table('pbac_roles')->where('name', 'user:30:team:1')->first();
 
     expect($userRole)->not->toBeNull()
-        ->and($userRole->organisation_id)->toBe(1);
+        ->and($userRole->context_type)->toBe(Project::class);
+
+    expect(DB::table('pbac_roles')->where('name', 'user:30:team:2')->where('context_type', Project::class)->exists())->toBeTrue()
+        ->and(DB::table('pbac_roles')->where('name', 'user:30')->whereNull('context_type')->exists())->toBeTrue();
 
     expect(DB::table('pbac_role_has_permissions')->where('role_id', $userRole->id)->count())->toBe(1)
         ->and(DB::table('pbac_model_has_roles')->where('role_id', $userRole->id)->count())->toBe(1);
@@ -213,4 +223,24 @@ it('refuses to run when a required source table is missing', function () {
     $this->artisan('pbac:migrate-from-spatie', ['--commit' => true])
         ->expectsOutputToContain('does not exist')
         ->assertFailed();
+});
+
+it('reports conflicting imported team roles before writing any target rows', function () {
+    seedSpatieFixture();
+    DB::table('role_has_permissions')->where('role_id', 3)->delete();
+    DB::table('roles')->insert([
+        ['id' => 11, 'name' => 'writer', 'guard_name' => 'web', 'team_id' => 1],
+        ['id' => 12, 'name' => 'writer', 'guard_name' => 'web', 'team_id' => 2],
+    ]);
+    DB::table('role_has_permissions')->insert(['role_id' => 11, 'permission_id' => 2]);
+
+    $status = Artisan::call('pbac:migrate-from-spatie', ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true]);
+    expect($status)->toBe(1)
+        ->and(Artisan::output())->toContain('editor', 'writer')
+        ->and(DB::table('pbac_roles')->count())->toBe(0)
+        ->and(DB::table('pbac_permissions')->count())->toBe(0);
+});
+
+it('requires a team model for a team import', function () {
+    $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true])->expectsOutputToContain('--team-model')->assertFailed();
 });

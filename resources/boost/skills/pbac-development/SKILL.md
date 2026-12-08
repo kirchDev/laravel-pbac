@@ -1,6 +1,6 @@
 ---
 name: pbac-development
-description: 'Work with kirchdev/laravel-pbac: define roles and permissions, run organisation-scoped authorization checks, understand the Gate fallback, and test all of it.'
+description: 'Work with kirchdev/laravel-pbac: define roles and permissions, run context-scoped authorization checks, understand the Gate fallback, and test all of it.'
 ---
 
 # PBAC development
@@ -35,12 +35,11 @@ $role->givePermissionTo('posts.update');
 
 ```bash
 php artisan pbac:role:assign 1 superadmin --global
-php artisan pbac:role:assign ops@example.com owner --organisation=42 --column=email
+php artisan pbac:role:assign ops@example.com owner --context-type='App\Models\Organisation' --context-id=42 --column=email
 php artisan pbac:role:revoke 1 superadmin --global
 ```
 
-While `pbac.organisation.enabled` is on, exactly one of `--global` / `--organisation=` is
-required — scope is never inferred.
+Pass `--global` or both context options.
 
 ## Checking abilities
 
@@ -54,7 +53,7 @@ Gate::inspect('posts.update');         // Response, carrying a trace when enable
 ```
 
 The check resolves as: `Gate::before` → `PbacGate` → `PbacAuthorizer` → decision cache (keyed by
-actor + ability + current organisation id + target morph/id) → `RolePermissionQuery`, which is the
+actor + ability + eligible context type and ID + target morph/id) → `RolePermissionQuery`, which is the
 single source of truth for "does this actor have this permission, on this target, in this scope".
 
 ## The Gate fallback (the part that surprises people)
@@ -72,28 +71,17 @@ ability. That is PBAC saying _"not my ability"_, so Laravel continues to its own
 So a policy that stops firing after installing PBAC usually means the ability now exists as a
 `Permission` row, and PBAC is answering it instead.
 
-## Organisation-scoped checks
+## Context-scoped checks
 
 ```php
-use KirchDev\Pbac\Facades\Pbac;
-
-Pbac::withOrganisation($organisation->id, function () use ($user) {
-    $user->can('members.invite');
-});
-
-Pbac::withoutOrganisation(fn () => $user->can('admin.impersonate'));
+Pbac::inContext($project, fn () => $user->can('posts.update', $post));
+$user->assignRole('editor', context: $project);
+$user->assignRole('support', global: true);
 ```
 
-- A role row with a null organisation foreign key is a **global** role; anything else is bound to
-  that organisation.
-- Both helpers save and restore the previous scope and reset the decision cache on enter and exit.
-  Setting the id straight on the resolver skips that reset and leaks decisions between tenants.
-- Mutations by name never cross the scope boundary implicitly. Inside a scope,
-  `$user->assignRole('owner')` resolves the org-bound row only; reach a global row with
-  `global: true`, or with `Pbac::withoutOrganisation()` and a `Role` instance.
-- Plug your own tenancy by implementing `KirchDev\Pbac\Contracts\OrganisationResolver`
-  (`getOrganisationId`, `setOrganisationId`, `clearOrganisationId`) and pointing
-  `pbac.organisation.resolver` at it.
+- A typed role applies only to assignments in contexts of its type. A global role always counts.
+- `Pbac::setContext($model)` sets the request context. `Pbac::inContext($model, $callback)` restores the previous context when the callback completes or throws.
+- A record implementing `KirchDev\Pbac\Contracts\HasPbacContext` returns its owning model from `pbacContext()`. Only global roles count when the owner differs from the active context.
 
 ## Debugging a decision
 
@@ -118,7 +106,7 @@ context is redacted by default; `Pbac::withUnredactedTrace(fn () => ...)` lifts 
 - Write feature tests against the real `Gate`, not against the query object — the `Gate::before`
   hook is part of the behaviour under test.
 - Create the roles and permissions the test needs, assign, then assert `$user->can(...)`.
-- For an organisation-scoped assertion, wrap it in `Pbac::withOrganisation()` and assert the
+- For a context-scoped assertion, wrap it in `Pbac::inContext()` and assert the
   negative case outside the scope too — that is where cache bleed would show up.
 - Grant through the package's own API. The decision cache clears itself on those paths —
   `assignRole`/`removeRole`/`syncRoles`, `Role::givePermissionTo()`/`revokePermissionTo()`, and any

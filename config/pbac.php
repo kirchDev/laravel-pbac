@@ -6,7 +6,6 @@ use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Models\RoleAssignment;
 use KirchDev\Pbac\Models\RolePermission;
-use KirchDev\Pbac\Organisation\DefaultOrganisationResolver;
 
 return [
 
@@ -30,7 +29,6 @@ return [
         'permission' => Permission::class,
         'role_assignment' => RoleAssignment::class,
         'role_permission' => RolePermission::class,
-        'organisation' => null,
         'default_model' => null,
     ],
 
@@ -68,7 +66,6 @@ return [
         'permission_pivot_key' => null,
         'model_morph_key' => 'model_id',
         'target_morph_key' => 'target_id',
-        'organisation_foreign_key' => 'organisation_id',
     ],
 
     /*
@@ -88,23 +85,6 @@ return [
         'primary_key_type' => 'id',
         'model_morph_key_type' => 'id',
         'target_morph_key_type' => 'id',
-        'organisation_key_type' => 'id',
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Organisation Context
-    |--------------------------------------------------------------------------
-    |
-    | When enabled, roles may be bound to a current organisation via the
-    | configured organisation foreign key on the roles table. A null value
-    | represents a global role.
-    |
-    */
-
-    'organisation' => [
-        'enabled' => false,
-        'resolver' => DefaultOrganisationResolver::class,
     ],
 
     /*

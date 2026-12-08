@@ -1,6 +1,6 @@
 # Laravel PBAC
 
-`kirchdev/laravel-pbac` adds policy-based access control: roles, permissions, organisation scoping,
+`kirchdev/laravel-pbac` adds policy-based access control: roles, permissions, model contexts,
 native `Gate` integration and a request-scoped decision cache. Everything is configured in
 `config/pbac.php`.
 
@@ -22,14 +22,10 @@ native `Gate` integration and a request-scoped decision cache. Everything is con
   Laravel falls back to its own gates and policies — see `pbac.gate.manage_existing_permissions_only`
   and `pbac.gate.fallback_to_laravel_gates`.
 
-## Organisation scope
-- Never set the organisation on the resolver by hand. Wrap the checks instead:
-  `Pbac::withOrganisation($organisation->id, fn () => $user->can('members.invite'))` and
-  `Pbac::withoutOrganisation(fn () => $user->can('admin.impersonate'))`. Both reset the decision
-  cache on enter *and* exit, which is what stops decisions bleeding across tenants.
-- While scoping is enabled, mutating a role **by name** refuses to resolve a global role unless the
-  intent is explicit: `$user->assignRole('superadmin', global: true)` (same for `removeRole`,
-  `syncRoles`, `hasRole`).
+## Model contexts
+- Use `Pbac::inContext($project, fn () => $user->can('posts.update', $post))` for one block, or `Pbac::setContext($project)` for the request. Each change resets the decision cache.
+- Pass a context model when assigning a typed role, or use the active context. Pass `global: true` to mutate global assignments.
+- Implement `KirchDev\Pbac\Contracts\HasPbacContext` on records that have an owning context. Return that model from `pbacContext()`.
 
 ## Extending it
 - Resolve the models through `config('pbac.models.role')`, `...permission`, `...role_assignment`,
@@ -45,7 +41,5 @@ native `Gate` integration and a request-scoped decision cache. Everything is con
   `{{ '@'.'extends' }} Role<Permission, RolePermission>` on a model override, naming your own
   classes — `roles()` and `permissions()` then keep them. Never add an annotation purely
   to narrow a type.
-- Custom tenancy implements `KirchDev\Pbac\Contracts\OrganisationResolver` and is wired via
-  `pbac.organisation.resolver`.
 - Bind any PBAC-adjacent service as `scoped`, not `singleton` (Octane keeps workers alive), and let
   it implement `KirchDev\Pbac\Contracts\Resettable` when it caches anything per request.

@@ -84,7 +84,7 @@ it('remembers the most recent decision via PbacManager::lastDecision', function 
 
     $role = Role::findOrCreate('editor');
     $role->givePermissionTo('posts.update');
-    $user->assignRole($role);
+    $user->assignRole($role, global: true);
 
     $user->can('posts.update');
 
@@ -117,7 +117,7 @@ it('skips logging allowed decisions when on=deny', function () {
     $user = User::query()->create(['name' => 'Allowed User', 'email' => 'allow@example.com']);
     $role = Role::findOrCreate('editor');
     $role->givePermissionTo('posts.create');
-    $user->assignRole($role);
+    $user->assignRole($role, global: true);
 
     Log::spy();
 

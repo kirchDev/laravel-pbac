@@ -7,7 +7,7 @@ namespace KirchDev\Pbac\Authorization;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Log;
 use KirchDev\Pbac\Contracts\Authorizer;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
+use KirchDev\Pbac\Contracts\HasPbacContext;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\PbacManager;
@@ -19,7 +19,6 @@ use KirchDev\Pbac\Support\Target;
 final class PbacAuthorizer implements Authorizer
 {
     public function __construct(
-        private readonly OrganisationResolver $organisationResolver,
         private readonly DecisionCache $cache,
         private readonly RolePermissionQuery $rolePermissionQuery,
         private readonly PbacManager $manager,
@@ -28,8 +27,16 @@ final class PbacAuthorizer implements Authorizer
 
     public function inspect(mixed $actor, string $ability, array $arguments = []): ?Decision
     {
-        $target = Target::fromArguments($arguments);
-        $cacheKey = $this->cacheKey($actor, $ability, $target);
+        $record = Target::modelFromArguments($arguments);
+        $target = $record === null ? null : ModelIdentifier::fromModel($record);
+        $context = $this->manager->currentContext();
+        if ($context !== null && $record instanceof HasPbacContext) {
+            $owner = $record->pbacContext();
+            if ($owner === null || $owner->getMorphClass() !== $context->getMorphClass() || (string) $owner->getKey() !== (string) $context->getKey()) {
+                $context = null;
+            }
+        }
+        $cacheKey = $this->cacheKey($actor, $ability, $target, $context);
 
         if ($this->cache->has($cacheKey)) {
             $decision = $this->cache->get($cacheKey);
@@ -38,7 +45,7 @@ final class PbacAuthorizer implements Authorizer
             return $decision;
         }
 
-        $decision = $this->inspectFresh($actor, $ability, $target);
+        $decision = $this->inspectFresh($actor, $ability, $target, $context);
         $this->cache->put($cacheKey, $decision);
         $this->remember($decision);
         $this->logDecision($actor, $ability, $decision);
@@ -46,7 +53,7 @@ final class PbacAuthorizer implements Authorizer
         return $decision;
     }
 
-    private function inspectFresh(mixed $actor, string $ability, ?ModelIdentifier $target): ?Decision
+    private function inspectFresh(mixed $actor, string $ability, ?ModelIdentifier $target, ?Model $context): ?Decision
     {
         $trace = new DecisionTrace;
 
@@ -64,7 +71,7 @@ final class PbacAuthorizer implements Authorizer
                 : Decision::deny('pbac.permission_not_found', $trace);
         }
 
-        $rolePermissionAllowed = $this->rolePermissionAllows($actor, $permission, $target, $trace);
+        $rolePermissionAllowed = $this->rolePermissionAllows($actor, $permission, $target, $context, $trace);
 
         if ($rolePermissionAllowed) {
             return Decision::allow('pbac.role_permission_allowed', $trace->add('role_permission_allowed'));
@@ -78,9 +85,9 @@ final class PbacAuthorizer implements Authorizer
         return $this->permissions->resolve($ability);
     }
 
-    private function rolePermissionAllows(Model $actor, Model $permission, ?ModelIdentifier $target, DecisionTrace $trace): bool
+    private function rolePermissionAllows(Model $actor, Model $permission, ?ModelIdentifier $target, ?Model $context, DecisionTrace $trace): bool
     {
-        $allowed = $this->rolePermissionQuery->actorHasPermission($actor, $permission, $target);
+        $allowed = $this->rolePermissionQuery->actorHasPermission($actor, $permission, $target, includeContext: $context !== null);
 
         $trace->add('role_permission_query', [
             'allowed' => $allowed,
@@ -120,12 +127,19 @@ final class PbacAuthorizer implements Authorizer
             'actor' => $actor instanceof Model
                 ? $actor->getMorphClass().':'.$actor->getKey()
                 : get_debug_type($actor),
-            'organisation_id' => $this->organisationResolver->getOrganisationId(),
+            'context' => $this->contextIdentifier(),
             'trace' => $decision->trace()->visible(),
         ]);
     }
 
-    private function cacheKey(mixed $actor, string $ability, ?ModelIdentifier $target): string
+    private function contextIdentifier(): ?ModelIdentifier
+    {
+        $context = $this->manager->currentContext();
+
+        return $context === null ? null : ModelIdentifier::fromModel($context);
+    }
+
+    private function cacheKey(mixed $actor, string $ability, ?ModelIdentifier $target, ?Model $context): string
     {
         $actorKey = $actor instanceof Model
             ? $actor->getMorphClass().':'.$actor->getKey()
@@ -134,7 +148,7 @@ final class PbacAuthorizer implements Authorizer
         $payload = json_encode([
             'actor' => $actorKey,
             'ability' => $ability,
-            'organisation' => $this->organisationResolver->getOrganisationId(),
+            'context' => $context === null ? null : ModelIdentifier::fromModel($context),
             'target' => $target === null ? null : [$target->type, $target->id],
         ], JSON_THROW_ON_ERROR);
 

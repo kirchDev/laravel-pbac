@@ -20,7 +20,8 @@ final class MigrateFromSpatieCommand extends Command
         {--team-column=team_id : Spatie team column on roles/model_has_roles/model_has_permissions}
         {--guard= : Only migrate rows where guard_name matches this value (otherwise all guards are imported)}
         {--guard-prefix : Prefix permission and role names with "<guard>:" — useful when migrating multiple guards into the guard-less PBAC schema}
-        {--with-teams : Carry team_id over as organisation_id on PBAC roles}
+        {--with-teams : Import team-scoped role assignments}
+        {--team-model= : Eloquent model class or morph alias for teams}
         {--collapse-direct-permissions : Materialise model_has_permissions as per-user roles named "user:<id>"}
         {--commit : Persist the migration. Without this flag the command runs as a dry-run inside a rolled-back transaction.}
     ';
@@ -114,12 +115,12 @@ final class MigrateFromSpatieCommand extends Command
                 'permission_pivot' => $this->stringConfig('pbac.column_names.permission_pivot_key', 'permission_id', allowEmpty: false),
                 'model_morph' => $this->stringConfig('pbac.column_names.model_morph_key', 'model_id'),
                 'target_morph' => $this->stringConfig('pbac.column_names.target_morph_key', 'target_id'),
-                'organisation' => $this->stringConfig('pbac.column_names.organisation_foreign_key', 'organisation_id'),
             ],
             teamColumn: $this->stringOption('team-column'),
             guardFilter: $guard === '' ? null : $guard,
             guardPrefix: (bool) $this->option('guard-prefix'),
             withTeams: (bool) $this->option('with-teams'),
+            teamModel: $this->stringOption('team-model') ?: null,
             collapseDirectPermissions: (bool) $this->option('collapse-direct-permissions'),
             commit: (bool) $this->option('commit'),
         );

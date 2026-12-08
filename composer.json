@@ -1,7 +1,7 @@
 {
   "$schema": "https://getcomposer.org/schema.json",
   "name": "kirchdev/laravel-pbac",
-  "description": "Policy-based access control for Laravel: roles, permissions, organisation-scoped authorization, Gate integration, and a decision cache.",
+  "description": "Policy-based access control for Laravel: roles, permissions, context-scoped authorization, Gate integration, and a decision cache.",
   "type": "library",
   "license": "MIT",
   "keywords": [

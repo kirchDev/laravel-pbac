@@ -6,10 +6,10 @@ namespace KirchDev\Pbac\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
 use KirchDev\Pbac\Support\ModelIdentifier;
 
 /**
@@ -23,7 +23,7 @@ class Role extends Model
      */
     protected $fillable = [
         'name',
-        'organisation_id',
+        'context_type',
     ];
 
     protected static function booted(): void
@@ -35,15 +35,6 @@ class Role extends Model
     public function getTable(): string
     {
         return config('pbac.table_names.roles', 'roles');
-    }
-
-    public function isFillable($key): bool
-    {
-        if ($key === config('pbac.column_names.organisation_foreign_key', 'organisation_id')) {
-            return true;
-        }
-
-        return parent::isFillable($key);
     }
 
     /**
@@ -65,40 +56,33 @@ class Role extends Model
             ->withPivot(['target_type', $targetMorphKey]);
     }
 
-    public static function findOrCreate(string $name, int|string|null $organisationId = null): static
+    public static function findOrCreate(string $name, ?string $contextType = null): static
     {
-        $organisationEnabled = (bool) config('pbac.organisation.enabled', false);
-        $organisationForeignKey = config('pbac.column_names.organisation_foreign_key', 'organisation_id');
-
-        $attributes = [
-            'name' => $name,
-        ];
-
-        if ($organisationEnabled) {
-            $attributes[$organisationForeignKey] = $organisationId;
-        }
-
-        /** @var static $role */
-        $role = static::query()->firstOrCreate($attributes);
-
-        return $role;
+        return static::query()->firstOrCreate(['name' => $name, 'context_type' => self::contextMorphType($contextType)]);
     }
 
-    public static function findByName(string $name, int|string|null $organisationId = null): static
+    public static function findByName(string $name, ?string $contextType = null): static
     {
-        $organisationEnabled = (bool) config('pbac.organisation.enabled', false);
-        $organisationForeignKey = config('pbac.column_names.organisation_foreign_key', 'organisation_id');
+        return static::query()->where('name', $name)->where('context_type', self::contextMorphType($contextType))->firstOrFail();
+    }
 
-        $query = static::query()->where('name', $name);
+    public function setContextTypeAttribute(?string $value): void
+    {
+        $this->attributes['context_type'] = self::contextMorphType($value);
+    }
 
-        if ($organisationEnabled) {
-            $query->where($organisationForeignKey, $organisationId);
+    private static function contextMorphType(?string $type): ?string
+    {
+        if ($type === null) {
+            return null;
         }
 
-        /** @var static $role */
-        $role = $query->firstOrFail();
+        $class = Relation::getMorphedModel($type) ?? $type;
+        if (! is_subclass_of($class, Model::class)) {
+            throw new InvalidArgumentException("Invalid role context model [{$type}].");
+        }
 
-        return $role;
+        return (new $class)->getMorphClass();
     }
 
     public function givePermissionTo(Permission|string $permission, ?Model $target = null): static
@@ -185,16 +169,6 @@ class Role extends Model
         if ($this->getKey() === null) {
             throw new InvalidArgumentException('A role must be persisted before permissions can be granted.');
         }
-    }
-
-    public function setCurrentOrganisation(): void
-    {
-        if (! (bool) config('pbac.organisation.enabled', false)) {
-            return;
-        }
-
-        app(OrganisationResolver::class)->setOrganisationId($this->getAttribute(config('pbac.column_names.organisation_foreign_key', 'organisation_id')));
-        app(DecisionCache::class)->reset();
     }
 
     private function resetPbacDecisionCache(): void

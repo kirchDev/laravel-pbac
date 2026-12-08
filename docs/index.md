@@ -9,7 +9,7 @@ These pages carry what the README cannot hold on one screen.
 ::page-cards
 ::
 
-Installation, the quick start and how organisation scoping, the decision cache
+Installation, the quick start and how model context scoping, the decision cache
 and the decision trace work are in the
 [README](https://github.com/kirchDev/laravel-pbac#readme). Every configuration
 key is documented inline in

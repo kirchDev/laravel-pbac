@@ -14,7 +14,6 @@ use KirchDev\Pbac\Console\AssignRoleCommand;
 use KirchDev\Pbac\Console\MigrateFromSpatieCommand;
 use KirchDev\Pbac\Console\RevokeRoleCommand;
 use KirchDev\Pbac\Contracts\Authorizer;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
 use KirchDev\Pbac\Gate\PbacGate;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
 use Spatie\LaravelPackageTools\Package;
@@ -60,12 +59,6 @@ class PbacServiceProvider extends PackageServiceProvider
 
     public function packageRegistered(): void
     {
-        $this->app->scoped(OrganisationResolver::class, function ($app): OrganisationResolver {
-            $resolver = $app['config']->get('pbac.organisation.resolver');
-
-            return $app->make($resolver);
-        });
-
         $this->app->scoped(DecisionCache::class);
         $this->app->scoped(PermissionResolver::class);
         $this->app->scoped(RolePermissionQuery::class);

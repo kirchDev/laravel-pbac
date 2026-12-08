@@ -5,59 +5,58 @@ declare(strict_types=1);
 namespace KirchDev\Pbac;
 
 use Closure;
+use Illuminate\Database\Eloquent\Model;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PermissionResolver;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
+use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
+use KirchDev\Pbac\Support\ModelIdentifier;
 
-final class PbacManager
+final class PbacManager implements Resettable
 {
+    private ?Model $context = null;
+
     private ?Decision $lastDecision = null;
 
     private bool $traceUnredactedScope = false;
 
     public function __construct(
-        private readonly OrganisationResolver $organisationResolver,
         private readonly DecisionCache $decisionCache,
         private readonly PermissionResolver $permissionResolver,
     ) {}
 
-    public function currentOrganisationId(): int|string|null
+    public function currentContext(): ?Model
     {
-        return $this->organisationResolver->getOrganisationId();
+        return $this->context;
+    }
+
+    public function setContext(?Model $context): void
+    {
+        if ($context !== null) {
+            ModelIdentifier::fromModel($context);
+        }
+
+        $this->context = $context;
+        $this->decisionCache->reset();
     }
 
     /**
-     * Run $callback with the given organisation as the active context.
-     *
-     * The previous context is captured before the call and restored after,
-     * even when $callback throws. Decision cache is reset on enter and exit
-     * so role/permission lookups never bleed across scopes.
-     *
      * @template T
      *
      * @param  Closure(): T  $callback
      * @return T
      */
-    public function withOrganisation(int|string|null $organisationId, Closure $callback): mixed
+    public function inContext(?Model $context, Closure $callback): mixed
     {
-        return $this->runInScope($organisationId, $callback);
-    }
+        $previous = $this->context;
+        $this->setContext($context);
 
-    /**
-     * Run $callback with no active organisation context.
-     *
-     * Mirrors {@see self::withOrganisation()}; convenience for global checks.
-     *
-     * @template T
-     *
-     * @param  Closure(): T  $callback
-     * @return T
-     */
-    public function withoutOrganisation(Closure $callback): mixed
-    {
-        return $this->runInScope(null, $callback);
+        try {
+            return $callback();
+        } finally {
+            $this->setContext($previous);
+        }
     }
 
     /**
@@ -123,40 +122,10 @@ final class PbacManager
 
     public function reset(): void
     {
-        $this->organisationResolver->clearOrganisationId();
+        $this->context = null;
         $this->decisionCache->reset();
         $this->permissionResolver->reset();
         $this->lastDecision = null;
         $this->traceUnredactedScope = false;
-    }
-
-    /**
-     * @template T
-     *
-     * @param  Closure(): T  $callback
-     * @return T
-     */
-    private function runInScope(int|string|null $organisationId, Closure $callback): mixed
-    {
-        $previousOrganisationId = $this->organisationResolver->getOrganisationId();
-
-        $this->applyScope($organisationId);
-
-        try {
-            return $callback();
-        } finally {
-            $this->applyScope($previousOrganisationId);
-        }
-    }
-
-    private function applyScope(int|string|null $organisationId): void
-    {
-        if ($organisationId === null) {
-            $this->organisationResolver->clearOrganisationId();
-        } else {
-            $this->organisationResolver->setOrganisationId($organisationId);
-        }
-
-        $this->decisionCache->reset();
     }
 }

@@ -26,7 +26,6 @@ abstract class TestCase extends OrchestraTestCase
 
         $app['config']->set('auth.defaults.guard', 'web');
         $app['config']->set('auth.providers.users.model', User::class);
-        $app['config']->set('pbac.organisation.enabled', true);
     }
 
     /**

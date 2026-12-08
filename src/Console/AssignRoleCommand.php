@@ -12,7 +12,8 @@ final class AssignRoleCommand extends RoleCommand
         {identifier : Identifier of the target model}
         {role : Name of the role}
         {--global : Target the global role}
-        {--organisation= : Target the role bound to this organisation}
+        {--context-type= : Context model class or morph alias}
+        {--context-id= : Context model primary key}
         {--model= : Fully qualified target model class (overrides pbac.models.default_model and the auth provider model)}
         {--column= : Column to look the identifier up on (defaults to the primary key)}
     ';

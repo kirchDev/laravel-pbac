@@ -76,7 +76,6 @@ function buildServiceOptions(array $overrides = []): SpatieMigrationOptions
             'permission_pivot' => 'permission_id',
             'model_morph' => 'model_id',
             'target_morph' => 'target_id',
-            'organisation' => 'organisation_id',
         ],
         teamColumn: $overrides['teamColumn'] ?? 'team_id',
         guardFilter: $overrides['guardFilter'] ?? null,
@@ -127,7 +126,6 @@ it('returns guard_against_overlap when source and target tables collide', functi
             'permission_pivot' => 'permission_id',
             'model_morph' => 'model_id',
             'target_morph' => 'target_id',
-            'organisation' => 'organisation_id',
         ],
     );
 

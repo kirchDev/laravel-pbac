@@ -7,19 +7,19 @@ namespace KirchDev\Pbac\Queries;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
+use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Support\ModelIdentifier;
 
 final class RolePermissionQuery
 {
     public function __construct(
-        private readonly OrganisationResolver $organisationResolver,
+        private readonly PbacManager $manager,
     ) {}
 
-    public function actorHasPermission(Model $actor, Model $permission, ?ModelIdentifier $target = null): bool
+    public function actorHasPermission(Model $actor, Model $permission, ?ModelIdentifier $target = null, bool $includeContext = true): bool
     {
         $permissionPivot = $this->permissionPivotKey();
-        $query = $this->actorRolePermissionQuery($actor)
+        $query = $this->actorRolePermissionQuery($actor, $includeContext)
             ->where("role_permissions.{$permissionPivot}", $permission->getKey());
 
         $this->whereTargetMatches($query, $target);
@@ -53,7 +53,7 @@ final class RolePermissionQuery
         return array_values($permissions);
     }
 
-    private function actorRolePermissionQuery(Model $actor): QueryBuilder
+    private function actorRolePermissionQuery(Model $actor, bool $includeContext = true): QueryBuilder
     {
         $tableNames = $this->tableNames();
         $rolePivot = $this->rolePivotKey();
@@ -65,25 +65,24 @@ final class RolePermissionQuery
             ->where('model_roles.model_type', $actor->getMorphClass())
             ->where("model_roles.{$modelMorphKey}", $actor->getKey());
 
-        $this->whereRoleMatchesOrganisation($query);
+        $this->whereAssignmentMatchesContext($query, $includeContext);
 
         return $query;
     }
 
-    private function whereRoleMatchesOrganisation(QueryBuilder $query): void
+    private function whereAssignmentMatchesContext(QueryBuilder $query, bool $includeContext): void
     {
-        if (! (bool) config('pbac.organisation.enabled', false)) {
-            return;
-        }
-
-        $organisationForeignKey = $this->organisationForeignKey();
-        $organisationId = $this->organisationResolver->getOrganisationId();
-
-        $query->where(function (QueryBuilder $query) use ($organisationForeignKey, $organisationId): void {
-            $query->whereNull("roles.{$organisationForeignKey}");
-
-            if ($organisationId !== null) {
-                $query->orWhere("roles.{$organisationForeignKey}", $organisationId);
+        $context = $includeContext ? $this->manager->currentContext() : null;
+        $query->where(function (QueryBuilder $query) use ($context): void {
+            $query->where(function (QueryBuilder $global): void {
+                $global->whereNull('roles.context_type')->whereNull('model_roles.context_type')->whereNull('model_roles.context_id');
+            });
+            if ($context !== null) {
+                $query->orWhere(function (QueryBuilder $scoped) use ($context): void {
+                    $scoped->where('roles.context_type', $context->getMorphClass())
+                        ->whereColumn('model_roles.context_type', 'roles.context_type')
+                        ->where('model_roles.context_id', (string) $context->getKey());
+                });
             }
         });
     }
@@ -140,10 +139,5 @@ final class RolePermissionQuery
     private function targetMorphKey(): string
     {
         return (string) (config('pbac.column_names.target_morph_key') ?: 'target_id');
-    }
-
-    private function organisationForeignKey(): string
-    {
-        return (string) config('pbac.column_names.organisation_foreign_key', 'organisation_id');
     }
 }

@@ -83,7 +83,6 @@ function edgeOptions(array $overrides = []): SpatieMigrationOptions
             'permission_pivot' => 'permission_id',
             'model_morph' => 'model_id',
             'target_morph' => 'target_id',
-            'organisation' => 'organisation_id',
         ],
         teamColumn: 'team_id',
         guardFilter: null,

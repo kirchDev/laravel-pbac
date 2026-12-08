@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use KirchDev\Pbac\Contracts\OrganisationResolver;
 use KirchDev\Pbac\Tests\Fixtures\User;
 use KirchDev\Pbac\Tests\Fixtures\UuidRole;
 
@@ -19,9 +18,7 @@ it('runs an end-to-end Gate::allows flow with UUID-keyed role and permission tab
     $role = UuidRole::query()->create(['name' => 'uuid-editor']);
     $role->givePermissionTo('uuid.posts.update');
 
-    $user->assignRole($role);
-
-    app(OrganisationResolver::class)->clearOrganisationId();
+    $user->assignRole($role, global: true);
 
     expect($user->can('uuid.posts.update'))->toBeTrue()
         ->and($user->can('uuid.posts.delete'))->toBeFalse();
