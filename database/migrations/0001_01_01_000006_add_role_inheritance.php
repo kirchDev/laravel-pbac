@@ -34,7 +34,7 @@ return new class extends Migration
             // Inline REFERENCES avoids rebuilding the table and losing its filtered global index.
             $type = in_array($key, ['uuid', 'ulid'], true) ? 'varchar' : 'integer';
             DB::statement('ALTER TABLE '.$grammar->wrapTable($table)." ADD COLUMN only_for_role_id {$type} REFERENCES ".$grammar->wrapTable($roles).'(id) ON DELETE CASCADE');
-        } else {
+        } elseif (! Schema::hasColumn($table, 'only_for_role_id')) {
             Schema::table($table, function (Blueprint $blueprint) use ($key, $roles): void {
                 $column = match ($key) {
                     'uuid' => $blueprint->foreignUuid('only_for_role_id'),
@@ -50,23 +50,36 @@ return new class extends Migration
                         $column->type('binary')->length((int) $parts[1]);
                     }
                 }
-                $column->nullable()->constrained($roles)->cascadeOnDelete();
+                $column->nullable();
             });
         }
 
-        Schema::table($table, fn (Blueprint $blueprint) => $blueprint->unique([...$columns, 'only_for_role_id'], 'model_has_roles_restricted_unique'));
-
-        if (in_array($driver, ['mysql', 'mariadb'], true)) {
-            Schema::table($table, function (Blueprint $blueprint) use ($columns): void {
-                $blueprint->boolean('pbac_unrestricted')->nullable()->virtualAs('CASE WHEN only_for_role_id IS NULL THEN 1 ELSE NULL END');
-                $blueprint->unique([...$columns, 'pbac_unrestricted'], 'model_has_roles_unrestricted_unique');
-            });
-        } else {
-            DB::statement('CREATE UNIQUE INDEX model_has_roles_unrestricted_unique ON '.$grammar->wrapTable($table)
-                .' ('.$grammar->columnize($columns).') WHERE only_for_role_id IS NULL');
+        // InnoDB commits each DDL statement, including those before a failed index creation.
+        if ($driver !== 'sqlite' && ! in_array(['only_for_role_id'], array_column(Schema::getForeignKeys($table), 'columns'), true)) {
+            Schema::table($table, fn (Blueprint $blueprint) => $blueprint->foreign('only_for_role_id')->references('id')->on($roles)->cascadeOnDelete());
         }
-
-        Schema::table($table, fn (Blueprint $blueprint) => $blueprint->dropUnique('model_has_roles_context_unique'));
+        if (! Schema::hasIndex($table, 'model_has_roles_restricted_unique')) {
+            Schema::table($table, fn (Blueprint $blueprint) => $blueprint->unique([...$columns, 'only_for_role_id'], 'model_has_roles_restricted_unique'));
+        }
+        if (! Schema::hasIndex($table, 'model_has_roles_unrestricted_unique')) {
+            if (DB::connection() instanceof MySqlConnection) {
+                if (Schema::hasColumn($table, 'pbac_unrestricted')) {
+                    Schema::table($table, fn (Blueprint $blueprint) => $blueprint->dropColumn('pbac_unrestricted'));
+                }
+                // RTRIM makes CHAR input independent of MariaDB's PAD_CHAR_TO_FULL_LENGTH SQL mode.
+                $restriction = DB::connection()->isMaria() ? 'RTRIM(only_for_role_id)' : 'only_for_role_id';
+                Schema::table($table, function (Blueprint $blueprint) use ($columns, $restriction): void {
+                    $blueprint->boolean('pbac_unrestricted')->nullable()->virtualAs("CASE WHEN {$restriction} IS NULL THEN 1 ELSE NULL END");
+                    $blueprint->unique([...$columns, 'pbac_unrestricted'], 'model_has_roles_unrestricted_unique');
+                });
+            } else {
+                DB::statement('CREATE UNIQUE INDEX model_has_roles_unrestricted_unique ON '.$grammar->wrapTable($table)
+                    .' ('.$grammar->columnize($columns).') WHERE only_for_role_id IS NULL');
+            }
+        }
+        if (Schema::hasIndex($table, 'model_has_roles_context_unique')) {
+            Schema::table($table, fn (Blueprint $blueprint) => $blueprint->dropUnique('model_has_roles_context_unique'));
+        }
     }
 
     public function down(): void

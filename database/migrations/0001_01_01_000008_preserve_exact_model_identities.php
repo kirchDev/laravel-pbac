@@ -70,7 +70,8 @@ return new class extends Migration
         }
 
         // Old foreign keys can refer to a different spelling of the same parent ID.
-        foreach ([[$roles, $assignments, $role], [$roles, $assignments, 'only_for_role_id'], [$roles, $grants, $role], [$permissions, $grants, $permission]] as [$parent, $child, $key]) {
+        $references = [[$roles, $assignments, $role], [$roles, $assignments, 'only_for_role_id'], [$roles, $grants, $role], [$permissions, $grants, $permission]];
+        foreach ($references as [$parent, $child, $key]) {
             if (isset($changes[$parent]['id'])) {
                 $grammar = $connection->getQueryGrammar();
                 /** @var literal-string $childKey */
@@ -79,6 +80,19 @@ return new class extends Migration
                 $parentId = $grammar->wrap('parent.id');
                 DB::table($child.' as child')->join($parent.' as parent', "child.{$key}", '=', 'parent.id')
                     ->whereRaw("BINARY {$childKey} <> BINARY {$parentId}")->update(["child.{$key}" => DB::raw($parentId)]);
+            }
+        }
+
+        // MariaDB forbids altering a referenced CHAR column even with FOREIGN_KEY_CHECKS disabled.
+        if ($connection->isMaria()) {
+            foreach ($references as [$parent, $child, $key]) {
+                if (isset($changes[$parent]['id']) || isset($changes[$child][$key])) {
+                    foreach (Schema::getForeignKeys($child) as $foreign) {
+                        if ($foreign['columns'] === [$key]) {
+                            Schema::table($child, fn (Blueprint $table) => $table->dropForeign($foreign['name']));
+                        }
+                    }
+                }
             }
         }
 
@@ -99,6 +113,13 @@ return new class extends Migration
                 });
             }
         });
+        if ($connection->isMaria()) {
+            foreach ($references as [$parent, $child, $key]) {
+                if (! in_array([$key], array_column(Schema::getForeignKeys($child), 'columns'), true)) {
+                    Schema::table($child, fn (Blueprint $table) => $table->foreign($key)->references('id')->on($parent)->cascadeOnDelete());
+                }
+            }
+        }
     }
 
     /** @return Expression<literal-string>|null */

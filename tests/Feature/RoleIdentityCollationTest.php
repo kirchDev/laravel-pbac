@@ -3,8 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 it('upgrades every text identity in place and preserves existing role and permission references', function () {
     if (! DB::connection() instanceof MySqlConnection) {
@@ -90,3 +93,45 @@ it('reapplies inheritance through exact identities after rolling back a UUID sch
     }
     expect(collect(Schema::getForeignKeys('model_has_roles'))->pluck('columns')->all())->toContain(['only_for_role_id']);
 });
+
+it('resumes a partially applied role inheritance migration and enforces each assignment identity', function (string $keyType) {
+    if (! DB::connection() instanceof MySqlConnection) {
+        $this->markTestSkipped('Exercises independently committed InnoDB DDL.');
+    }
+
+    $this->artisan('migrate:fresh')->run();
+    config(['pbac.keys.primary_key_type' => $keyType]);
+    $paths = glob(__DIR__.'/../../database/migrations/*.php');
+    foreach (array_slice($paths, 0, 5) as $path) {
+        (require $path)->up();
+    }
+    $table = 'model_has_roles';
+    Schema::table($table, function (Blueprint $blueprint) use ($keyType) {
+        $key = $keyType === 'uuid' ? $blueprint->foreignUuid('only_for_role_id') : $blueprint->foreignUlid('only_for_role_id');
+        $key->nullable()->constrained('roles')->cascadeOnDelete();
+        $blueprint->unique(['role_id', 'model_type', 'model_id', 'context_id', 'only_for_role_id'], 'model_has_roles_restricted_unique');
+        $blueprint->boolean('pbac_unrestricted')->nullable()->virtualAs('CASE WHEN only_for_role_id IS NULL THEN 1 ELSE NULL END');
+    });
+    $newId = fn () => (string) ($keyType === 'uuid' ? Str::uuid() : Str::ulid());
+    $global = $newId();
+    $typed = $newId();
+    $lead = $newId();
+    $member = $newId();
+    foreach ([[$global, null], [$typed, 'Project'], [$lead, 'Team'], [$member, 'Team']] as [$id, $type]) {
+        DB::table('roles')->insert(['id' => $id, 'name' => $id, 'context_type' => $type]);
+    }
+    $base = ['model_type' => 'Team', 'model_id' => 1];
+    $unrestricted = $base + ['role_id' => $typed, 'context_type' => 'Project', 'context_id' => '1'];
+    DB::table($table)->insert($unrestricted);
+    $migration = require $paths[5];
+    $migration->up();
+    expect(DB::table($table)->count())->toBe(1);
+
+    foreach ([$base + ['role_id' => $global], $unrestricted + ['only_for_role_id' => $lead], $unrestricted + ['only_for_role_id' => $member]] as $assignment) {
+        DB::table($table)->insert($assignment);
+        expect(fn () => DB::table($table)->insert($assignment))->toThrow(UniqueConstraintViolationException::class);
+    }
+    expect(fn () => DB::table($table)->insert($unrestricted))->toThrow(UniqueConstraintViolationException::class);
+    DB::table('roles')->where('id', $lead)->delete();
+    expect(DB::table($table)->count())->toBe(3);
+})->with(['uuid', 'ulid']);
