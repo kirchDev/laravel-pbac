@@ -9,5 +9,5 @@ use KirchDev\Pbac\Models\RolePermission;
 final class GuardedRolePermission extends RolePermission
 {
     /** @var list<string> */
-    protected $fillable = ['role_id', 'permission_id'];
+    protected $fillable = ['note'];
 }

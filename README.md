@@ -145,7 +145,9 @@ $user->can('posts.update', $post);
 
 Each matching role can grant access independently. A missing record, unavailable condition or exception makes that grant inapplicable. Checks involving conditions use the current actor, active context and record each time. `permissionNames()` reports role grants that apply without a record.
 
-Repeating the same grant and condition is idempotent. To change or clear its condition, call `revokePermissionTo()` for the same permission and target, then grant it again.
+Repeating the same grant and condition leaves it unchanged. A saved grant’s role, permission, target and condition are fixed. To change any of them, call `revokePermissionTo()` for the original permission and target, then grant it again. Other custom pivot attributes can be updated. Direct writes such as `RolePermission::query()->update()`, `upsert()` and `DB::table()` bypass these checks.
+
+On either grant relationship, a pivot filter such as `wherePivot()` or `withPivotValue()` supports reads and detaches. Call `sync()`, its variants, and `toggle()` on the unfiltered relationship. These methods throw before changing any grants when a pivot filter is present.
 
 ### Policies independent of roles
 

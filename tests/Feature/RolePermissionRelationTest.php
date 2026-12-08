@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
@@ -107,7 +111,7 @@ it('syncs a grant for its own target when the related model already has a differ
         ->and($relation->get()->pluck('pivot.condition')->sort()->values()->all())->toBe(['other', 'owns']);
 })->with(['permissions', 'roles'])->with(['sync', 'syncWithoutDetaching']);
 
-it('updates only the selected grant when changing a guarded target on an existing pivot', function (string $direction) {
+it('refuses to change the target of a selected grant', function (string $direction) {
     [$parent, $related] = grantRelationModels($direction);
     $first = Project::create(['name' => 'First']);
     $second = Project::create(['name' => 'Second']);
@@ -115,10 +119,10 @@ it('updates only the selected grant when changing a guarded target on an existin
     $relation->attach($related, ['condition' => 'other']);
     $relation->attach($related, ['target_type' => $first->getMorphClass(), 'target_id' => $first->getKey(), 'condition' => 'owns']);
 
-    $changed = $relation->wherePivot('target_id', $first->getKey())->updateExistingPivot($related, ['target_id' => $second->getKey()]);
+    expect(fn () => $relation->wherePivot('target_id', $first->getKey())->updateExistingPivot($related, ['target_id' => $second->getKey()]))
+        ->toThrow(InvalidArgumentException::class, 'Revoke');
     $grants = $parent->{$direction}()->get()->pluck('pivot')->keyBy('condition');
-    expect($changed)->toBe(1)
-        ->and((string) $grants['owns']->target_id)->toBe((string) $second->getKey())
+    expect((string) $grants['owns']->target_id)->toBe((string) $first->getKey())
         ->and($grants['other']->target_type)->toBeNull()
         ->and($grants['other']->target_id)->toBeNull();
 })->with(['permissions', 'roles']);
@@ -144,7 +148,7 @@ it('rejects unregistered conditions on guarded pivot writes', function (string $
     if ($writer === 'updateExistingPivot') {
         $relation->attach($related, ['condition' => 'owns']);
         expect(fn () => $relation->updateExistingPivot($related, ['condition' => 'unknown']))
-            ->toThrow(InvalidArgumentException::class, 'Unregistered')
+            ->toThrow(InvalidArgumentException::class, 'Revoke')
             ->and($relation->sole()->pivot->condition)->toBe('owns');
     } else {
         expect(fn () => $relation->{$writer}([$related->getKey() => ['condition' => 'unknown']]))
@@ -162,14 +166,122 @@ it('clears cached denials when relationship writes have model events muted', fun
     Pbac::setContext($project);
     $relation = $parent->{$direction}();
     $attributes = ['target_type' => $project->getMorphClass(), 'target_id' => $project->getKey(), 'condition' => 'owns'];
-    if ($writer === 'updateExistingPivot') {
-        $other = Project::create(['name' => 'Another project']);
-        $relation->attach($related, array_replace($attributes, ['target_id' => $other->getKey()]));
-    }
 
     expect($actor->can('projects.update', $project))->toBeFalse();
-    Role::withoutEvents(fn () => $writer === 'updateExistingPivot'
-        ? $relation->updateExistingPivot($related, $attributes)
-        : $relation->{$writer}([$related->getKey() => $attributes]));
+    Role::withoutEvents(fn () => $relation->{$writer}([$related->getKey() => $attributes]));
     expect($actor->can('projects.update', $project))->toBeTrue();
-})->with(['permissions', 'roles'])->with(['attach', 'sync', 'syncWithoutDetaching', 'updateExistingPivot']);
+})->with(['permissions', 'roles'])->with(['attach', 'sync', 'syncWithoutDetaching']);
+
+it('invalidates cached decisions for a grant saved and deleted with pivot events muted', function () {
+    $role = Role::findOrCreate('editor');
+    $permission = Permission::findOrCreate('projects.update');
+    $actor = User::create(['name' => 'Alice', 'email' => 'alice@example.test']);
+    $actor->assignRole($role, global: true);
+    $grant = $role->permissions()->newPivot(['role_id' => $role->getKey(), 'permission_id' => $permission->getKey()]);
+
+    expect($actor->can('projects.update'))->toBeFalse();
+    $grant->saveQuietly();
+    expect($actor->can('projects.update'))->toBeTrue();
+    $grant->deleteQuietly();
+    expect($actor->can('projects.update'))->toBeFalse();
+});
+
+it('refuses every sync and toggle on a pivot-filtered relation before writing', function (string $direction) {
+    [$parent, $related] = grantRelationModels($direction);
+    $other = $related::findOrCreate('other');
+    $target = Project::create(['name' => 'Project']);
+    $relation = $parent->{$direction}();
+    $relation->attach($related, ['target_type' => $target->getMorphClass(), 'target_id' => $target->getKey(), 'condition' => 'owns']);
+    $relation->attach($related, ['condition' => 'other']);
+
+    $filters = [
+        $parent->{$direction}()->wherePivot('condition', 'owns'),
+        $parent->{$direction}()->wherePivotNotNull('target_id'),
+        $parent->{$direction}()->wherePivotIn('target_id', [$target->getKey()]),
+        $parent->{$direction}()->wherePivotBetween('target_id', [$target->getKey(), $target->getKey()]),
+        $parent->{$direction}()->withPivotValue('target_type', $target->getMorphClass()),
+    ];
+    $writes = [];
+    DB::listen(static function (QueryExecuted $query) use (&$writes) {
+        if (preg_match('/^\s*(insert|delete|update)\b/i', $query->sql)) {
+            $writes[] = $query->sql;
+        }
+    });
+    foreach ($filters as $filtered) {
+        expect($filtered->sole()->pivot->condition)->toBe('owns');
+        foreach (['sync', 'syncOrFail', 'syncWithoutDetaching', 'syncWithoutDetachingOrFail', 'toggle', 'toggleOrFail'] as $method) {
+            expect(fn () => $filtered->{$method}([$related->getKey(), $other->getKey()]))
+                ->toThrow(InvalidArgumentException::class, 'pivot filter');
+        }
+        foreach (['syncWithPivotValues', 'syncWithPivotValuesOrFail'] as $method) {
+            expect(fn () => $filtered->{$method}([$other->getKey()], ['condition' => 'owns']))
+                ->toThrow(InvalidArgumentException::class, 'pivot filter');
+        }
+    }
+
+    expect($writes)->toBe([])
+        ->and($relation->get()->pluck('pivot.condition')->sort()->values()->all())->toBe(['other', 'owns'])
+        ->and($parent->{$direction}()->wherePivotBetween('target_id', [$target->getKey(), $target->getKey()])->detach($related))->toBe(1)
+        ->and($relation->sole()->pivot->condition)->toBe('other');
+})->with(['permissions', 'roles']);
+
+it('refuses pivot keys that point an attachment outside the relationship', function (string $direction) {
+    [$parent, $related] = grantRelationModels($direction);
+    $relation = $parent->{$direction}();
+    $relation->attach($related, ['condition' => 'owns']);
+    $other = $related::findOrCreate('other');
+    $otherParent = $parent::findOrCreate('other parent');
+    foreach ([$relation->getRelatedPivotKeyName() => $other->getKey(), $relation->getForeignPivotKeyName() => $otherParent->getKey()] as $column => $key) {
+        expect(fn () => $relation->attach($related, [$column => $key]))->toThrow(InvalidArgumentException::class, 'pivot keys')
+            ->and(fn () => $parent->{$direction}()->withPivotValue($column, $key)->attach($related))->toThrow(InvalidArgumentException::class, 'pivot keys');
+    }
+    expect(DB::table('role_has_permissions')->count())->toBe(1)
+        ->and($relation->sole()->pivot->condition)->toBe('owns');
+})->with(['permissions', 'roles']);
+
+it('keeps saved grant fields fixed through the pivot and both relationship writers', function (string $direction) {
+    [$parent, $related] = grantRelationModels($direction);
+    $new = $related::findOrCreate('new');
+    $otherRole = Role::findOrCreate('other role');
+    $otherPermission = Permission::findOrCreate('other permission');
+    $first = Project::create(['name' => 'First']);
+    $second = Project::create(['name' => 'Second']);
+    $relation = $parent->{$direction}();
+    $attributes = ['target_type' => $first->getMorphClass(), 'target_id' => $first->getKey(), 'condition' => 'owns'];
+    $relation->attach($related, $attributes);
+    $keep = $related::findOrCreate('keep');
+    $relation->attach($keep);
+
+    $table = DB::table('role_has_permissions')->orderBy('role_id')->orderBy('permission_id');
+    $original = $table->get()->all();
+    foreach (['role_id' => $otherRole->getKey(), 'permission_id' => $otherPermission->getKey(), 'target_type' => 'other', 'target_id' => $second->getKey(), 'condition' => null] as $field => $value) {
+        $pivot = $parent->{$direction}()->wherePivot('target_id', $first->getKey())->sole()->pivot;
+        $pivot->{$field} = $value;
+        expect(fn () => $pivot->saveQuietly())->toThrow(InvalidArgumentException::class, 'Revoke')
+            ->and(fn () => $relation->updateExistingPivot($related, [$field => $value]))->toThrow(InvalidArgumentException::class, 'Revoke');
+        if (in_array($field, ['role_id', 'permission_id', 'condition'], true)) {
+            $records = [$new->getKey() => [], $related->getKey() => array_replace($attributes, [$field => $value])];
+            expect(fn () => $relation->sync($records))->toThrow(InvalidArgumentException::class, 'Revoke');
+        }
+        expect($table->get()->all())->toEqual($original);
+    }
+})->with(['permissions', 'roles']);
+
+it('allows custom pivot fields to change and checks the final attributes after observers run', function (string $direction) {
+    Schema::table('role_has_permissions', fn (Blueprint $table) => $table->string('note')->nullable());
+    [$parent, $related] = grantRelationModels($direction);
+    $relation = $parent->{$direction}()->withPivot('note');
+    $relation->attach($related, ['condition' => 'owns', 'note' => 'first']);
+
+    expect($relation->updateExistingPivot($related, ['note' => 'second']))->toBe(1);
+    expect($relation->sync([$related->getKey() => ['condition' => 'owns', 'note' => 'third']])['updated'])->toBe([$related->getKey()]);
+    $grant = $relation->sole()->pivot;
+    expect($grant->note)->toBe('third');
+    GuardedRolePermission::updating(function (GuardedRolePermission $grant) {
+        $grant->condition = null;
+    });
+    $grant->note = 'fourth';
+    expect(fn () => $grant->save())->toThrow(InvalidArgumentException::class, 'Revoke')
+        ->and($relation->sole()->pivot->note)->toBe('third')
+        ->and($relation->sole()->pivot->condition)->toBe('owns');
+})->with(['permissions', 'roles']);

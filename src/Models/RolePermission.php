@@ -15,9 +15,31 @@ class RolePermission extends Pivot
     /** @param array<string, mixed> $attributes */
     public function fillGrantAttributes(array $attributes): static
     {
-        $restrictions = ['condition', 'target_type', config('pbac.column_names.target_morph_key', 'target_id')];
+        $fixed = $this->fixedColumns();
 
-        return $this->fill(Arr::except($attributes, $restrictions))->forceFill(Arr::only($attributes, $restrictions));
+        return $this->fill(Arr::except($attributes, $fixed))->forceFill(Arr::only($attributes, $fixed));
+    }
+
+    /** @return list<string> */
+    private function fixedColumns(): array
+    {
+        return [
+            config('pbac.column_names.role_pivot_key') ?: 'role_id',
+            config('pbac.column_names.permission_pivot_key') ?: 'permission_id',
+            'target_type',
+            config('pbac.column_names.target_morph_key', 'target_id'),
+            'condition',
+        ];
+    }
+
+    protected function getDirtyForUpdate(): array
+    {
+        $dirty = parent::getDirtyForUpdate();
+        if (Arr::only($dirty, $this->fixedColumns()) !== []) {
+            throw new InvalidArgumentException('Revoke the existing grant before changing its role, permission, target or condition.');
+        }
+
+        return $dirty;
     }
 
     protected function setKeysForSelectQuery($query)
@@ -40,28 +62,27 @@ class RolePermission extends Pivot
         return ['target_type' => $this->getRawOriginal('target_type'), $key => $this->getRawOriginal($key)];
     }
 
-    protected static function booted(): void
+    public function delete(): int
     {
-        $invalidate = static function (): void {
+        $deleted = parent::delete();
+        if ($deleted) {
             app(DecisionCache::class)->reset();
-        };
-        static::saved($invalidate);
-        static::deleted($invalidate);
+        }
+
+        return $deleted;
     }
 
     public function save(array $options = []): bool
     {
-        $condition = $this->getAttribute('condition');
-        PermissionConditions::assertRegistered($condition);
-        $targetKey = config('pbac.column_names.target_morph_key', 'target_id');
-        if ($this->exists && $this->isDirty('condition')) {
-            throw new InvalidArgumentException('Revoke the existing grant before changing its condition.');
-        }
-        if ($this->exists && ! $this->isDirty(['target_type', $targetKey])) {
+        if ($this->exists) {
             return parent::save($options);
         }
 
-        return $this->getConnection()->transaction(function () use ($condition, $options, $targetKey): bool {
+        $condition = $this->getAttribute('condition');
+        PermissionConditions::assertRegistered($condition);
+
+        return $this->getConnection()->transaction(function () use ($condition, $options): bool {
+            $targetKey = config('pbac.column_names.target_morph_key', 'target_id');
             $roleKey = config('pbac.column_names.role_pivot_key') ?: 'role_id';
             $permissionKey = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
             $roleId = $this->getAttribute($roleKey);
@@ -78,17 +99,18 @@ class RolePermission extends Pivot
                 throw new InvalidArgumentException('Revoke the existing grant before changing its condition.');
             }
             if ($grants->isNotEmpty()) {
-                if ($this->exists) {
-                    $this->discardChanges();
-                } else {
-                    $this->exists = true;
-                    $this->syncOriginal();
-                }
+                $this->exists = true;
+                $this->syncOriginal();
 
                 return true;
             }
 
-            return parent::save($options);
+            $saved = parent::save($options);
+            if ($saved) {
+                app(DecisionCache::class)->reset();
+            }
+
+            return $saved;
         });
     }
 

@@ -6,9 +6,9 @@ namespace KirchDev\Pbac\Relations;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
-use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Models\RolePermission;
 
 /**
@@ -24,12 +24,18 @@ class RolePermissionRelation extends BelongsToMany
      * @param  array<string, mixed>  $attributes
      * @return array<string, mixed>
      */
-    protected function castAttributes($attributes): array
+    protected function formatAttachRecord($key, $value, $attributes, $hasTimestamps): array
     {
+        [$id, $attributes] = $this->extractAttachIdAndAttributes($key, $value, $attributes);
         /** @var TGrant $grant */
-        $grant = $this->newPivot();
+        $grant = $this->newPivot($this->baseAttachRecord($id, $hasTimestamps));
+        $record = $grant->fillGrantAttributes($attributes)->getAttributes();
+        if ((string) $record[$this->foreignPivotKey] !== (string) $this->parent->getAttribute($this->parentKey)
+            || (string) $record[$this->relatedPivotKey] !== (string) $id) {
+            throw new InvalidArgumentException('Grant pivot keys must match the role and permission of the relationship.');
+        }
 
-        return $grant->fillGrantAttributes($attributes)->getAttributes();
+        return $record;
     }
 
     /** @param array<string, mixed> $attributes */
@@ -48,8 +54,8 @@ class RolePermissionRelation extends BelongsToMany
             $created = $created || $grant->wasRecentlyCreated;
         }
 
-        if ($created) {
-            $this->grantChanged($touch);
+        if ($created && $touch) {
+            $this->touchIfTouching();
         }
 
         return $created;
@@ -61,7 +67,35 @@ class RolePermissionRelation extends BelongsToMany
      */
     public function sync($ids, $detaching = true): array
     {
+        $this->assertUnfiltered();
+
         return $this->parent->getConnection()->transaction(fn () => parent::sync($ids, $detaching));
+    }
+
+    /** @return array<string, mixed> */
+    public function toggle($ids, $touch = true): array
+    {
+        $this->assertUnfiltered();
+
+        return $this->parent->getConnection()->transaction(fn () => parent::toggle($ids, $touch));
+    }
+
+    /** @param array<array-key, mixed> $values */
+    public function wherePivotBetween($column, array $values, $boolean = 'and', $not = false): static
+    {
+        $column = $this->qualifyPivotColumn($column);
+        // Early Laravel 13 versions apply range filters only to reads, leaving pivot writes unscoped.
+        $this->pivotWheres[] = [static fn (Builder $query) => $query->whereBetween($column, $values, 'and', $not), null, null, $boolean];
+        $this->query->whereBetween($column, $values, $boolean, $not);
+
+        return $this;
+    }
+
+    private function assertUnfiltered(): void
+    {
+        if ($this->pivotWheres || $this->pivotWhereIns || $this->pivotWhereNulls) {
+            throw new InvalidArgumentException('Remove the pivot filter before syncing or toggling permission grants.');
+        }
     }
 
     /**
@@ -74,13 +108,12 @@ class RolePermissionRelation extends BelongsToMany
         $changes = ['attached' => [], 'updated' => []];
         foreach ($records as $id => $attributes) {
             // A related model can have separate grants for different targets.
-            $requested = $this->castAttributes($attributes);
-            $row = $this->newPivotStatementForId($id)->where($this->target($requested))->first();
+            $row = $this->grantForTarget($id, $attributes);
             if ($row === null) {
                 if ($this->attachGrants($id, $attributes, $touch)) {
                     $changes['attached'][] = $this->castKey($id);
                 }
-            } elseif ($this->updateGrant($row, $attributes + ['condition' => $requested['condition'] ?? null], $touch)) {
+            } elseif ($this->updateGrant($row, $attributes + ['condition' => null], $touch)) {
                 $changes['updated'][] = $this->castKey($id);
             }
         }
@@ -88,27 +121,16 @@ class RolePermissionRelation extends BelongsToMany
         return $changes;
     }
 
-    public function detach($ids = null, $touch = true): int
-    {
-        $deleted = parent::detach($ids, $touch);
-        if ($deleted) {
-            app(DecisionCache::class)->reset();
-        }
-
-        return $deleted;
-    }
-
     /** @param array<string, mixed> $attributes */
     public function updateExistingPivot($id, array $attributes, $touch = true): int
     {
-        $query = $this->newPivotStatementForId($id);
-        $rows = (clone $query)->limit(2)->get();
+        $rows = $this->newPivotStatementForId($id)->limit(2)->get();
         if ($rows->isEmpty()) {
             return 0;
         }
         $row = $rows[0];
         if ($rows->count() > 1) {
-            $row = $query->where($this->target($this->castAttributes($attributes)))->first() ?? throw new InvalidArgumentException('Select the grant to update with wherePivot() on its target.');
+            $row = $this->grantForTarget($id, $attributes) ?? throw new InvalidArgumentException('Select the grant to update with wherePivot() on its target.');
         }
 
         return $this->updateGrant($row, $attributes, $touch);
@@ -123,27 +145,23 @@ class RolePermissionRelation extends BelongsToMany
             return 0;
         }
 
-        $this->grantChanged($touch);
+        if ($touch) {
+            $this->touchIfTouching();
+        }
 
         return 1;
     }
 
-    /**
-     * @param  array<string, mixed>  $attributes
-     * @return array<string, mixed>
-     */
-    private function target(array $attributes): array
+    /** @param array<string, mixed> $attributes */
+    private function grantForTarget(mixed $id, array $attributes): ?object
     {
         $key = config('pbac.column_names.target_morph_key', 'target_id');
+        /** @var TGrant $grant */
+        $grant = $this->newPivot();
+        $target = $grant->fillGrantAttributes($attributes)->getAttributes();
 
-        return ['target_type' => $attributes['target_type'] ?? null, $key => $attributes[$key] ?? null];
-    }
-
-    private function grantChanged(bool $touch): void
-    {
-        app(DecisionCache::class)->reset();
-        if ($touch) {
-            $this->touchIfTouching();
-        }
+        return $this->newPivotStatementForId($id)->where([
+            'target_type' => $target['target_type'] ?? null, $key => $target[$key] ?? null,
+        ])->first();
     }
 }
