@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use KirchDev\Pbac\Contracts\Authorizer;
 use KirchDev\Pbac\Facades\Pbac;
+use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\SoftDeletingTeam;
@@ -203,4 +205,61 @@ it('honours soft deletion and restoration before a team is permanently removed',
     $team->forceDelete();
     expect($actor->can('read'))->toBeFalse()
         ->and($actor->roles()->count())->toBe(0);
+});
+
+it('uses the persisted holder and membership identities when a model has an unsaved key change', function () {
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $first = Team::create(['name' => 'First']);
+    $second = Team::create(['name' => 'Second']);
+    $firstId = $first->getKey();
+    $project = Project::create(['name' => 'Project']);
+    $member = Role::findOrCreate('member', Team::class);
+    $viewer = Role::findOrCreate('viewer', Project::class)->givePermissionTo('view');
+    $editor = Role::findOrCreate('editor', Project::class)->givePermissionTo('edit');
+    $first->assignRole($viewer, context: $project);
+    $second->assignRole($editor, context: $project);
+    $actor->assignRole($member, context: $first);
+    $actor->assignRole($member, context: $second);
+    $first->id = $second->getKey();
+    Pbac::setContext($project);
+
+    expect(app(Authorizer::class)->inspect($first, 'edit')->allowed())->toBeFalse()
+        ->and($first->permissionNames())->toBe(['view'])
+        ->and($first->hasRole($viewer))->toBeTrue();
+    $first->syncRoles([$viewer, $editor]);
+    expect(Team::findOrFail($firstId)->roles()->count())->toBe(2)
+        ->and($second->roles()->count())->toBe(1);
+
+    $first->delete();
+    expect(Team::find($firstId))->toBeNull()
+        ->and($second->fresh()->roles()->count())->toBe(1)
+        ->and($actor->roles()->pluck('context_id')->all())->toBe([(string) $second->getKey()])
+        ->and($actor->can('view'))->toBeFalse()
+        ->and($actor->can('edit'))->toBeTrue();
+});
+
+it('retains the saved role, permission and context keys in assignment and grant mutations', function () {
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $project = Project::create(['name' => 'First']);
+    $otherProject = Project::create(['name' => 'Second']);
+    $first = Role::findOrCreate('first', Project::class);
+    $second = Role::findOrCreate('second', Project::class);
+    $permission = Permission::findOrCreate('read');
+    $otherPermission = Permission::findOrCreate('edit');
+    $firstProject = $project->fresh();
+    $project->id = $otherProject->getKey();
+    $first->id = $second->getKey();
+    $permission->id = $otherPermission->getKey();
+
+    $first->givePermissionTo($permission);
+    $actor->assignRole($first, context: $project);
+    Pbac::setContext($firstProject);
+    expect($actor->can('read'))->toBeTrue()
+        ->and($actor->can('edit'))->toBeFalse()
+        ->and($second->permissions()->count())->toBe(0);
+    Pbac::setContext($otherProject);
+    expect($actor->can('read'))->toBeFalse();
+    $first->revokePermissionTo($permission);
+    Pbac::setContext($firstProject);
+    expect($actor->can('read'))->toBeFalse();
 });

@@ -32,7 +32,7 @@ final class PbacAuthorizer implements Authorizer
         $context = $this->manager->currentContext();
         if ($context !== null && $record instanceof HasPbacContext) {
             $owner = $record->pbacContext();
-            if ($owner === null || $owner->getMorphClass() !== $context->getMorphClass() || (string) $owner->getKey() !== (string) $context->getKey()) {
+            if ($owner === null || $owner->getMorphClass() !== $context->getMorphClass() || (string) ModelIdentifier::persistedKey($owner) !== (string) ModelIdentifier::persistedKey($context)) {
                 $context = null;
             }
         }
@@ -120,7 +120,7 @@ final class PbacAuthorizer implements Authorizer
             'reason' => $decision->reason(),
             'ability' => $ability,
             'actor' => $actor instanceof Model
-                ? $actor->getMorphClass().':'.$actor->getKey()
+                ? $actor->getMorphClass().':'.ModelIdentifier::persistedKey($actor)
                 : get_debug_type($actor),
             'context' => $this->contextIdentifier(),
             'trace' => $decision->trace()->visible(),
@@ -137,7 +137,7 @@ final class PbacAuthorizer implements Authorizer
     private function cacheKey(mixed $actor, string $ability, ?ModelIdentifier $target, ?Model $context): string
     {
         $actorKey = $actor instanceof Model
-            ? $actor->getMorphClass().':'.$actor->getKey()
+            ? $actor->getMorphClass().':'.ModelIdentifier::persistedKey($actor)
             : get_debug_type($actor);
 
         $payload = json_encode([

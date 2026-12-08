@@ -27,7 +27,7 @@ final class RolePermissionQuery
     {
         $permissionPivot = $this->permissionPivotKey();
         $query = $this->actorRolePermissionQuery($actor, $includeContext)
-            ->where("role_permissions.{$permissionPivot}", $permission->getKey());
+            ->where("role_permissions.{$permissionPivot}", ModelIdentifier::persistedKey($permission));
 
         $record = $target instanceof Model ? $target : null;
         $this->whereTargetMatches($query, $target instanceof Model ? ModelIdentifier::fromModel($target) : $target);
@@ -105,7 +105,7 @@ final class RolePermissionQuery
     private function liveAssignments(QueryBuilder $query, Model $actor, bool &$cacheable = true): Collection
     {
         $rows = $query->addSelect('model_roles.model_type as holder_type', 'model_roles.'.$this->modelMorphKey().' as holder_id')->get();
-        $isDirect = static fn (stdClass $row): bool => $row->holder_type === $actor->getMorphClass() && (string) $row->holder_id === (string) $actor->getKey();
+        $isDirect = static fn (stdClass $row): bool => $row->holder_type === $actor->getMorphClass() && (string) $row->holder_id === (string) ModelIdentifier::persistedKey($actor);
         $inherited = $rows->reject($isDirect);
         if ($inherited->isEmpty()) {
             return $rows;
@@ -139,7 +139,7 @@ final class RolePermissionQuery
         return $query->where(function (QueryBuilder $holders) use ($actor, $context, $modelKey): void {
             $holders->where(function (QueryBuilder $direct) use ($actor, $modelKey): void {
                 $direct->where('model_roles.model_type', $actor->getMorphClass())
-                    ->where("model_roles.{$modelKey}", $actor->getKey());
+                    ->where("model_roles.{$modelKey}", ModelIdentifier::persistedKey($actor));
             });
 
             if ($context !== null) {
@@ -164,7 +164,7 @@ final class RolePermissionQuery
             ->join("{$tableNames['roles']} as membership_roles", 'membership_roles.id', '=', "members.{$rolePivot}")
             ->whereNotNull('model_roles.context_type')
             ->where('members.model_type', $actor->getMorphClass())
-            ->where("members.{$modelKey}", $actor->getKey())
+            ->where("members.{$modelKey}", ModelIdentifier::persistedKey($actor))
             ->whereColumn('members.context_type', 'membership_roles.context_type')
             ->whereColumn('members.context_type', 'model_roles.model_type')
             ->whereColumn(DB::raw("CAST({$key} AS {$cast})"), '=', 'members.context_id')

@@ -32,7 +32,7 @@ trait HasRoles
             }
 
             $type = $model->getMorphClass();
-            $id = $model->getKey();
+            $id = $model->getKeyForSaveQuery();
             $modelKey = config('pbac.column_names.model_morph_key', 'model_id');
             $model->getConnection()->table(config('pbac.table_names.model_has_roles', 'model_has_roles'))
                 ->where(fn (Builder $held) => $held->where('model_type', $type)->where($modelKey, $id))
@@ -55,7 +55,7 @@ trait HasRoles
         /** @var class-string<RoleAssignment> $roleAssignmentModel */
         $roleAssignmentModel = config('pbac.models.role_assignment', RoleAssignment::class);
 
-        return $this->morphToMany($roleModel, 'model', $table, $modelMorphKey, $rolePivot)
+        return ModelIdentifier::relationParent($this)->morphToMany($roleModel, 'model', $table, $modelMorphKey, $rolePivot)
             ->using($roleAssignmentModel)->withPivot('context_type', 'context_id', 'only_for_role_id');
     }
 
@@ -162,7 +162,7 @@ trait HasRoles
                 $this->roles()->newPivotQuery()->whereRaw('0 = 1')->delete();
             }
             // The holder exists even when this context has no assignments to lock.
-            $this->newModelQuery()->whereKey($this->getKey())->lockForUpdate()->firstOrFail([$this->getKeyName()]);
+            $this->newModelQuery()->whereKey($this->getKeyForSaveQuery())->lockForUpdate()->firstOrFail([$this->getKeyName()]);
             $change();
         });
         $this->resetPbacDecisionCache();
@@ -266,7 +266,7 @@ trait HasRoles
                 $query->sharedLock();
             }
             if ($role instanceof Role || is_int($role)) {
-                $found = $query->whereKey($role instanceof Role ? $role->getKey() : $role)->firstOrFail();
+                $found = $query->whereKey($role instanceof Role ? ModelIdentifier::persistedKey($role) : $role)->firstOrFail();
             } else {
                 $found = $query->where('name', $role)->first();
                 if ($found === null) {

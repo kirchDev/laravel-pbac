@@ -53,7 +53,7 @@ class Role extends Model
             $roleKey = config('pbac.column_names.role_pivot_key') ?: 'role_id';
             if ($current->getRawOriginal('context_type') !== $this->getAttribute('context_type') && $connection
                 ->table(config('pbac.table_names.model_has_roles', 'model_has_roles'))
-                ->where($roleKey, $this->getKey())->orWhere('only_for_role_id', $this->getKey())
+                ->where($roleKey, $this->getKeyForSaveQuery())->orWhere('only_for_role_id', $this->getKeyForSaveQuery())
                 ->lockForUpdate()->first([$roleKey]) !== null) {
                 throw new InvalidArgumentException('Remove the role’s assignments and membership restrictions before changing its context type.');
             }
@@ -81,7 +81,7 @@ class Role extends Model
         /** @var class-string<TRolePermissionModel> $rolePermissionModel */
         $rolePermissionModel = config('pbac.models.role_permission', RolePermission::class);
 
-        return $this->belongsToMany($permissionModel, $table, $rolePivot, $permissionPivot)
+        return ModelIdentifier::relationParent($this)->belongsToMany($permissionModel, $table, $rolePivot, $permissionPivot)
             ->using($rolePermissionModel)
             ->withPivot(['target_type', $targetMorphKey, 'condition']);
     }
@@ -143,8 +143,8 @@ class Role extends Model
         $targetMorphKey = config('pbac.column_names.target_morph_key', 'target_id');
 
         DB::table($table)
-            ->where($rolePivot, $this->getKey())
-            ->where($permissionPivot, $permission->getKey())
+            ->where($rolePivot, $this->getKeyForSaveQuery())
+            ->where($permissionPivot, ModelIdentifier::persistedKey($permission))
             ->where('target_type', $target?->type)
             ->where($targetMorphKey, $target?->id)
             ->delete();
@@ -167,8 +167,8 @@ class Role extends Model
         $targetMorphKey = config('pbac.column_names.target_morph_key', 'target_id');
 
         return DB::table($table)
-            ->where($rolePivot, $this->getKey())
-            ->where($permissionPivot, $permission->getKey())
+            ->where($rolePivot, $this->getKeyForSaveQuery())
+            ->where($permissionPivot, ModelIdentifier::persistedKey($permission))
             ->where('target_type', $target?->type)
             ->where($targetMorphKey, $target?->id)
             ->exists();
@@ -177,7 +177,7 @@ class Role extends Model
     private function resolvePermission(Permission|string $permission): Permission
     {
         if ($permission instanceof Permission) {
-            return $permission;
+            return ModelIdentifier::relationParent($permission);
         }
 
         $permissionModel = config('pbac.models.permission', Permission::class);
@@ -187,7 +187,7 @@ class Role extends Model
 
     private function assertPersisted(): void
     {
-        if ($this->getKey() === null) {
+        if ($this->getKeyForSaveQuery() === null) {
             throw new InvalidArgumentException('A role must be persisted before permissions can be granted.');
         }
     }
