@@ -145,9 +145,11 @@ $user->can('posts.update', $post);
 
 Each matching role can grant access independently. A missing record, unavailable condition or exception makes that grant inapplicable. Checks involving conditions use the current actor, active context and record each time. `permissionNames()` reports role grants that apply without a record.
 
-Repeating the same grant and condition leaves it unchanged. A saved grant’s role, permission, target and condition are fixed. To change any of them, call `revokePermissionTo()` for the original permission and target, then grant it again. Other custom pivot attributes can be updated. Direct writes such as `RolePermission::query()->update()`, `upsert()` and `DB::table()` bypass these checks.
+Use `givePermissionTo()` and `revokePermissionTo()`, or `attach()`, `sync()`, `toggle()` and `detach()` on `Role::permissions()` or `Permission::roles()`. Repeating the same grant and condition leaves it unchanged. To change a grant’s role, permission, target or condition, revoke the original grant and grant it again. Other custom pivot attributes can be updated through the relationship.
 
-On either grant relationship, a pivot filter such as `wherePivot()` or `withPivotValue()` supports reads and detaches. Call `sync()`, its variants, and `toggle()` on the unfiltered relationship. These methods throw before changing any grants when a pivot filter is present.
+Call `sync()`, its variants, and `toggle()` on an unfiltered relationship. A pivot filter makes these methods throw before any write. Filtered reads and detaches are supported with `wherePivot()`. Using `detach()` with `orWherePivot()` is unsupported because Laravel leaves the alternatives ungrouped and can remove grants belonging to other roles.
+
+Direct pivot-model changes (including `increment()` and `saveOrIgnore()`) and observers that modify a grant during a save are unsupported and only partially checked. Direct query writes such as `RolePermission::query()->update()`, `upsert()` and `DB::table()` bypass the grant checks.
 
 ### Policies independent of roles
 
