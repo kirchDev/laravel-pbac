@@ -93,7 +93,7 @@ Gate::inspect('posts.update');  // ✅ Response with trace (if enabled)
 
 ## 🏢 Multi-tenant authorization
 
-A role belongs to one context type or is global. The assignment identifies the individual context model. The same role definition serves every project. Its context type is fixed at creation, even when the role has no assignments. Create a new role if you need another type.
+A role belongs to one context type or is global. The assignment identifies the individual context model. The same role definition serves every project. Its context type is fixed at creation, even when the role has no assignments. Direct writes through `Role::query()->update()`, `upsert()` or `DB::table()` bypass this check, and an assignment whose context type no longer matches the role grants nothing. Create a new role if you need another type.
 
 ```php
 use App\Models\Project;
@@ -332,6 +332,8 @@ Inherited access requires a live holder on each check, including after a soft or
 
 Bulk deletes, quiet deletes and raw SQL bypass Eloquent’s deletion callbacks. When hard-deleting holders this way, clean both sides of `model_has_roles` in the same transaction before reusing a model ID. Match the holder by `model_type` and the configured model key, and its members by `context_type` and `context_id`. Apply the same cleanup to context models that do not use `HasRoles`. Capture audit records before deletion.
 
+In that transaction, also delete the holder’s row from `pbac_assignment_locks` (configurable via `pbac.table_names.assignment_locks`). Match its `holder` column to `hash('sha256', $morphType . "\0" . (string) $id)` using the holder’s morph class and persisted primary key.
+
 ## ⚙️ Configuration highlights
 
 `config/pbac.php` is heavily parameterised — see the file for inline docs. Most common knobs:
@@ -365,6 +367,8 @@ and multi-tenancy differences and the built-in import command:
 
 On MySQL and MariaDB, the identity migration makes morph aliases, string keys and condition names case-sensitive. Role names retain their column collation. If your application has foreign keys into PBAC’s string role or permission IDs, coordinate their conversion with the published migration. Package-owned references are converted together.
 
+Version 0.7.2 shipped migrations 001–004. If you also published migrations from an intermediate `dev` build, check `php artisan migrate:status` before migrating or retrying a failed upgrade. For a pending `add_role_inheritance` (006) or `preserve_exact_model_identities` (008), compare the published file with the current package source and apply its revisions under the existing filename, preserving your local customizations.
+
 <details>
 <summary>Migrations are publish-only (breaking)</summary>
 
@@ -381,8 +385,8 @@ php artisan vendor:publish --tag=pbac-migrations
 Published copies are stamped with the moment you publish them, so they slot into your own migration
 timeline rather than carrying the package's dates into your repository.
 
-**If you already published them** from an earlier release, this is a no-op: publishing reuses the
-filenames you already have, so nothing is duplicated and `php artisan migrate` finds nothing new.
+**If you already published migrations**, publishing keeps the existing copies under their original
+filenames and adds newly shipped migrations.
 
 **If you relied on the auto-load and never published**, this is a breaking change and needs a hand.
 Your database already has the pbac tables, but recorded them under the package's own filenames —
