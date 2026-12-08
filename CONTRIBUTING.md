@@ -26,6 +26,21 @@ pnpm install   # wires the husky hooks
 
 `composer test`, `composer pint` (`pint:fix`), `composer larastan` and `pnpm check` (`check:fix`). CI runs the same; keep them green. Husky runs lint-staged on every commit — don't `--no-verify` unless the maintainer asks.
 
+### Test databases
+
+`composer test` uses in-memory SQLite. Set `DB_CONNECTION` to `pgsql`, `mysql` or `mariadb` to run it on another database:
+
+```bash
+DB_CONNECTION=mysql DB_PORT=3306 DB_DATABASE=pbac_test DB_USERNAME=pbac DB_PASSWORD=pbac composer test
+```
+
+These are the defaults, with port 5432 for PostgreSQL and `DB_HOST` set to `127.0.0.1`. PostgreSQL needs the PHP extension `pdo_pgsql`, MySQL and MariaDB need `pdo_mysql`.
+
+> [!WARNING]
+> Use a throwaway database: the tests delete **all** tables in it. Run only one test run per database at a time.
+
+A run on MySQL or MariaDB can take longer than Composer's limit of 300 seconds. Set `COMPOSER_PROCESS_TIMEOUT=0` to lift it.
+
 ## Branches & pull requests
 
 1. Branch off `dev` and target `dev`; `main` only receives promotions.

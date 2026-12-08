@@ -1,6 +1,6 @@
 # kirchdev/laravel-pbac
 
-A Composer **library**, not an app: policy-based access control for Laravel 13 on PHP 8.4+ — roles, permissions, model context scoping, `Gate` integration, a per-request decision cache. There is no host app; tests run on `orchestra/testbench` (SQLite locally, PostgreSQL too in CI).
+A Composer **library**, not an app: policy-based access control for Laravel 13 on PHP 8.4+ — roles, permissions, model context scoping, `Gate` integration, a per-request decision cache. There is no host app; tests run on `orchestra/testbench`: SQLite by default, PostgreSQL, MySQL or MariaDB through `DB_CONNECTION` and the other `DB_*` variables ([CONTRIBUTING.md](CONTRIBUTING.md#test-databases)). Only ever point them at a throwaway database: they delete all tables.
 
 ## Commands
 
@@ -28,5 +28,6 @@ A Composer **library**, not an app: policy-based access control for Laravel 13 o
 - Published paths contain a literal `/./`; normalise them in assertions (`normalisePath()`).
 - Bindings go in `packageRegistered()`, hooks and listeners in `packageBooted()`. `hasCommands()` registers unconditionally, so a config-gated command belongs in `registerOptionalCommands()`. Booting the provider by hand in a test takes `->register()->boot()`.
 - Test setup goes in `tests/TestCase.php` / `tests/Pest.php`. After `migrate:fresh`, call `TestCase::restoreBaselineSchema()`, not the package migrations alone — PostgreSQL enforces the fixture foreign keys.
+- `tests/Fixtures/migrations-0.7` is the schema 0.7 shipped; `MigrationKeyTypesTest` upgrades from it. Never change it along with the package migrations.
 - `resources/boost/{guidelines,skills}` is consumer-facing and found by path alone: renaming a directory silently drops the package from `boost:install`.
 - Boost loads every guideline unversioned and silently blanks one that throws: keep `$assist` calls inside the `GuidelineAssist` allowlist in `BoostResourcesTest`. A `SKILL.md` needs flat `key: value` frontmatter with `name` and `description`, or it is silently dropped.
