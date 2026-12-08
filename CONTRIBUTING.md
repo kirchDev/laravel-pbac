@@ -47,7 +47,7 @@ A run on MySQL or MariaDB can take longer than Composer's limit of 300 seconds. 
 2. Conventional Commits, enforced by commitlint. Breaking changes: `feat!:` or a `BREAKING CHANGE:` footer.
 3. One concern per PR.
 4. Code changes need tests: a regression test for a fix, the happy path plus an edge case for a feature.
-5. Changing a default means updating the README, the config docblock and, where it applies, the migration.
+5. Changing a default means updating the page in `docs/`, the config docblock and, where it applies, the migration.
 
 ## Agent instructions
 

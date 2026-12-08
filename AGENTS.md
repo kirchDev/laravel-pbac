@@ -6,6 +6,7 @@ A Composer **library**, not an app: policy-based access control for Laravel 13 o
 
 - `composer test` (Pest 5; `-- --filter=X` for one test), `composer pint` / `pint:fix`, `composer larastan`.
 - `pnpm check` / `check:fix` — oxlint + oxfmt over JS, JSON, YAML and Markdown.
+- `pnpm generate` in `apps/www` builds the website from `docs/` and fails on a broken link. It has its own lockfile ([how](docs/5.contributing/2.website.md)).
 - The gate is `verify` in `.tituskirch-skills.json`.
 - Conventional Commits, enforced by commitlint. Never `--no-verify` unless asked. release-please cuts releases on `main`.
 

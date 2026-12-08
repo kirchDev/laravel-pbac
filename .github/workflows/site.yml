@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+
+# The documentation site in apps/www. A pull request that touches it builds the pages
+# of that branch, which fails on a broken link. Nothing is published from here yet.
+name: Site
+
+on:
+  pull_request:
+    branches:
+      - main
+      - dev
+    types: [opened, synchronize, reopened, ready_for_review]
+    # A path filter is fine here: this is not a required check.
+    paths:
+      - 'docs/**'
+      - 'apps/www/**'
+      - 'CHANGELOG.md'
+      - '.github/workflows/site.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The pages show when they were last changed, read from the history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/www/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install dependencies
+        working-directory: apps/www
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate the pages
+        working-directory: apps/www
+        run: pnpm generate
