@@ -36,6 +36,11 @@ abstract class TestCase extends OrchestraTestCase
         $driver = getenv('DB_CONNECTION') ?: 'sqlite';
 
         return match ($driver) {
+            'mysql' => [
+                'driver' => 'mysql', 'host' => getenv('DB_HOST') ?: '127.0.0.1', 'port' => (int) (getenv('DB_PORT') ?: 3306),
+                'database' => 'pbac_test', 'username' => 'pbac', 'password' => 'pbac',
+                'charset' => 'utf8mb4', 'collation' => 'utf8mb4_0900_ai_ci', 'prefix' => '', 'strict' => true,
+            ],
             'pgsql' => [
                 'driver' => 'pgsql',
                 'host' => getenv('DB_HOST') ?: '127.0.0.1',
