@@ -5,10 +5,6 @@ declare(strict_types=1);
 namespace KirchDev\Pbac\Authorization;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Database\Query\JoinClause;
-use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use KirchDev\Pbac\Contracts\HasPbacContext;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
@@ -18,7 +14,7 @@ use Throwable;
 
 final readonly class PolicyEvaluator
 {
-    public function __construct(private PolicyStore $store) {}
+    public function __construct(private PolicyStore $store, private PermissionResolver $permissions) {}
 
     /** @param array<int|string, mixed> $arguments */
     public function inspect(mixed $user, string $ability, array $arguments, ?Model $active, ?Model $record, ?Model $owner): ?Decision
@@ -27,9 +23,27 @@ final readonly class PolicyEvaluator
         $recordId = $record === null ? null : ModelIdentifier::fromModel($record);
         $ownerId = $owner === null ? null : ModelIdentifier::fromModel($owner);
 
-        $entries = $this->applicable($ability, $user === null ? 'guests' : 'users', [$activeId, $recordId, $ownerId]);
+        $entries = $this->store->enabledEntries();
+        if ($entries === []) {
+            return null;
+        }
+
+        $permission = $this->permissions->resolve($ability);
+        $permissionId = $permission === null ? null : ModelIdentifier::persistedKey($permission);
+        $audience = $user === null ? 'guests' : 'users';
         $allowed = null;
         foreach ($entries as $entry) {
+            if ($entry->applies_to !== 'all' && $entry->applies_to !== $audience) {
+                continue;
+            }
+            if (! $entry->all_permissions && ($permissionId === null || ! isset($entry->permissions[$permissionId]))) {
+                continue;
+            }
+            if (! ($entry->context_type === null && $entry->context_id === null)
+                && ! $this->matches($entry, $activeId) && ! $this->matches($entry, $recordId) && ! $this->matches($entry, $ownerId)) {
+                continue;
+            }
+
             try {
                 $class = $this->store->registeredClass($entry->name);
                 $result = app($class)->decide($user, $ability, $active, $record, $arguments);
@@ -43,47 +57,13 @@ final readonly class PolicyEvaluator
 
             if ($result === true
                 && ($user === null || $user instanceof Model)
-                && $entry->permission_id !== null
+                && $permissionId !== null
                 && $this->allowsInContext($entry, $activeId, $recordId, $record instanceof HasPbacContext, $ownerId)) {
                 $allowed ??= $entry;
             }
         }
 
         return $allowed === null ? null : Decision::allow('pbac.policy_allowed', (new DecisionTrace)->add('policy_allowed', ['id' => $allowed->id, 'name' => $allowed->name]));
-    }
-
-    /**
-     * @param  list<ModelIdentifier|null>  $contexts
-     * @return Collection<int, stdClass>
-     */
-    private function applicable(string $ability, string $audience, array $contexts): Collection
-    {
-        /** @var class-string<Model> $permission */
-        $permission = config('pbac.models.permission');
-        $managed = $permission::query()->where('name', $ability)->select((new $permission)->getKeyName().' as permission_id');
-        $links = config('pbac.table_names.policy_has_permissions', 'policy_has_permissions');
-        $permissionKey = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
-
-        return DB::table(config('pbac.table_names.policies', 'policies'), 'p')
-            ->leftJoinSub($managed, 'managed', fn (JoinClause $join) => $join->whereRaw('1 = 1'))
-            ->where('p.enabled', true)
-            ->whereIn('p.applies_to', ['all', $audience])
-            ->where(function (Builder $query) use ($links, $permissionKey) {
-                $query->where('p.all_permissions', true)->orWhereExists(function (Builder $query) use ($links, $permissionKey) {
-                    $query->selectRaw('1')->from($links, 'link')
-                        ->whereColumn('link.'.PolicyStore::policyPivotKey(), 'p.id')
-                        ->whereColumn('link.'.$permissionKey, 'managed.permission_id');
-                });
-            })
-            ->where(function (Builder $query) use ($contexts) {
-                $query->whereNull('p.context_type')->whereNull('p.context_id');
-                foreach ($contexts as $id) {
-                    if ($id !== null) {
-                        $query->orWhere(fn (Builder $pair) => $pair->where('p.context_type', $id->type)->where('p.context_id', (string) $id->id));
-                    }
-                }
-            })
-            ->get(['p.id', 'p.name', 'p.context_type', 'p.context_id', 'managed.permission_id']);
     }
 
     private function allowsInContext(stdClass $entry, ?ModelIdentifier $active, ?ModelIdentifier $record, bool $hasOwner, ?ModelIdentifier $owner): bool
@@ -105,6 +85,6 @@ final readonly class PolicyEvaluator
 
     private function matches(stdClass $entry, ?ModelIdentifier $scope): bool
     {
-        return $scope !== null && $entry->context_type === $scope->type && (string) $entry->context_id === (string) $scope->id;
+        return $scope !== null && $entry->context_id !== null && $entry->context_type === $scope->type && (string) $entry->context_id === (string) $scope->id;
     }
 }

@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace KirchDev\Pbac\Authorization;
 
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Model;
 use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Support\DatabaseTransactions;
+use WeakMap;
 
 /**
  * Request-scoped lookup for {@see Permission} models by name.
@@ -20,26 +22,31 @@ use KirchDev\Pbac\Support\DatabaseTransactions;
 final class PermissionResolver implements Resettable
 {
     /**
-     * @var array<string, Model|null>
+     * @var WeakMap<ConnectionInterface, array<string, Model|null>>
      */
-    private array $resolved = [];
+    private WeakMap $resolved;
+
+    public function __construct()
+    {
+        $this->resolved = new WeakMap;
+    }
 
     public function resolve(string $ability): ?Model
     {
-        $cacheable = ! DatabaseTransactions::active();
-        if ($cacheable && array_key_exists($ability, $this->resolved)) {
-            return $this->resolved[$ability];
-        }
-
         /** @var class-string<Model> $permissionModel */
         $permissionModel = config('pbac.models.permission');
+        $query = $permissionModel::query();
+        $connection = $query->getConnection();
+        $cacheable = ! DatabaseTransactions::active();
+        if ($cacheable && array_key_exists($ability, $this->resolved[$connection] ?? [])) {
+            return $this->resolved[$connection][$ability];
+        }
 
-        $permission = $permissionModel::query()
-            ->where('name', $ability)
-            ->first();
+        $permission = $query->useWritePdo()->where('name', $ability)->first();
 
         if ($cacheable) {
-            $this->resolved[$ability] = $permission;
+            $this->resolved[$connection] ??= [];
+            $this->resolved[$connection][$ability] = $permission;
         }
 
         return $permission;
@@ -50,12 +57,15 @@ final class PermissionResolver implements Resettable
      */
     public function forget(string $ability): void
     {
-        unset($this->resolved[$ability]);
+        foreach ($this->resolved as $connection => $entries) {
+            unset($entries[$ability]);
+            $this->resolved[$connection] = $entries;
+        }
     }
 
     public function flush(): void
     {
-        $this->resolved = [];
+        $this->resolved = new WeakMap;
     }
 
     public function reset(): void

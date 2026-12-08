@@ -131,6 +131,7 @@ final class PbacManager implements Resettable
         $this->context = null;
         $this->decisionCache->reset();
         $this->permissionResolver->reset();
+        $this->policies()->reset();
         $this->lastDecision = null;
         $this->traceUnredactedScope = false;
     }

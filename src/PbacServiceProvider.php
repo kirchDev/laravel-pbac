@@ -109,9 +109,13 @@ class PbacServiceProvider extends PackageServiceProvider
         /** @var class-string<Model> $permissionModel */
         $permissionModel = (string) config('pbac.models.permission');
 
-        $flush = function () {
+        $flush = function (Model $permission) {
             if ($this->app->resolved(PermissionResolver::class)) {
                 $this->app->make(PermissionResolver::class)->flush();
+            }
+            // A hard delete also removes this permission's stored policy links.
+            if (! $permission->exists && $this->app->resolved(PolicyStore::class)) {
+                $this->app->make(PolicyStore::class)->reset();
             }
         };
 

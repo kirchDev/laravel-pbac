@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Query\Builder;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
+use KirchDev\Pbac\Authorization\PolicyStore;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Models\RoleAssignment;
 use KirchDev\Pbac\PbacManager;
@@ -39,8 +40,11 @@ trait HasRoles
                 ->delete();
             $model->getConnection()->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))
                 ->where('holder', self::assignmentLockKey($type, $id))->delete();
-            $model->getConnection()->table(config('pbac.table_names.policies', 'policies'))
+            $removedPolicies = $model->getConnection()->table(config('pbac.table_names.policies', 'policies'))
                 ->where('context_type', $type)->where('context_id', (string) $id)->delete();
+            if ($removedPolicies > 0) {
+                app(PolicyStore::class)->reset();
+            }
             app(DecisionCache::class)->reset();
         });
     }
