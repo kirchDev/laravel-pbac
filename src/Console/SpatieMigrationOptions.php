@@ -17,6 +17,7 @@ final readonly class SpatieMigrationOptions
      * @param  array{roles: string, permissions: string, role_has_permissions: string, model_has_roles: string, model_has_permissions: string}  $sourceTables
      * @param  array{roles: string, permissions: string, role_has_permissions: string, model_has_roles: string}  $targetTables
      * @param  array{role_pivot: string, permission_pivot: string, model_morph: string, target_morph: string}  $targetColumns
+     * @param  array{role_pivot: string, permission_pivot: string, model_morph: string}  $sourceColumns
      */
     public function __construct(
         public array $sourceTables,
@@ -29,5 +30,7 @@ final readonly class SpatieMigrationOptions
         public bool $collapseDirectPermissions = false,
         public bool $commit = false,
         public ?string $teamModel = null,
+        public bool $explicitTeamColumn = false,
+        public array $sourceColumns = ['role_pivot' => 'role_id', 'permission_pivot' => 'permission_id', 'model_morph' => 'model_id'],
     ) {}
 }

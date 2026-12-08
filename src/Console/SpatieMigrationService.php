@@ -108,14 +108,15 @@ final class SpatieMigrationService
             $runner(function () use (&$stats): void {
                 $this->roleMap = [];
                 $this->lastAllocatedRoleId = null;
+                $collapse = $this->shouldCollapseDirectPermissions();
+                $this->validateTeamColumns($collapse);
+                if (! $this->options->withTeams) {
+                    $this->rejectScopedFlatImport($collapse);
+                }
                 if ($this->options->withTeams && $this->options->commit && $this->connection->getDriverName() === 'pgsql') {
                     // Hold off other inserts until the imported IDs and the allocator agree.
                     $table = $this->connection->getQueryGrammar()->wrapTable($this->options->targetTables['roles']);
                     $this->connection->statement("LOCK TABLE {$table} IN SHARE ROW EXCLUSIVE MODE");
-                }
-                $collapse = $this->shouldCollapseDirectPermissions();
-                if (! $this->options->withTeams) {
-                    $this->rejectScopedFlatImport($collapse);
                 }
                 $this->sourceNameExpression = $this->collatedSourceName();
                 $conflicts = $this->planRoleImport();
@@ -189,6 +190,41 @@ final class SpatieMigrationService
         }
 
         return null;
+    }
+
+    private function validateTeamColumns(bool $collapse): void
+    {
+        $schema = $this->connection->getSchemaBuilder();
+        $team = $this->options->teamColumn;
+        $columns = $this->options->sourceColumns;
+        $keys = [
+            'roles' => ['id', 'name', 'guard_name'],
+            'model_has_roles' => [$columns['role_pivot'], 'model_type', $columns['model_morph']],
+            'model_has_permissions' => [$columns['permission_pivot'], 'model_type', $columns['model_morph']],
+        ];
+        foreach ($keys as $source => $knownColumns) {
+            $table = $this->options->sourceTables[$source];
+            if ($source === 'model_has_permissions' && ($table === '' || ! $schema->hasTable($table))) {
+                continue;
+            }
+
+            $required = $this->options->explicitTeamColumn
+                || ($this->options->withTeams && ($source !== 'model_has_permissions' || $collapse));
+            if ($required && ! in_array($team, $schema->getColumnListing($table), true)) {
+                throw new RuntimeException("Team column [{$team}] does not exist on source table [{$table}]. Pass the source team column with --team-column.");
+            }
+
+            foreach ($schema->getIndexes($table) as $index) {
+                if (! $index['primary'] && ! $index['unique']) {
+                    continue;
+                }
+                $unknown = array_diff($index['columns'], [...$knownColumns, $team]);
+                if ($unknown !== []) {
+                    $names = implode(', ', $unknown);
+                    throw new RuntimeException("Unresolved team column on source table [{$table}]. Key [{$index['name']}] includes [{$names}]. Pass the source team column with --team-column.");
+                }
+            }
+        }
     }
 
     private function rejectScopedFlatImport(bool $collapse): void
@@ -363,14 +399,14 @@ final class SpatieMigrationService
     {
         // Resolve through the parent column's equality before indexing IDs in PHP.
         return $this->connection->table($this->options->sourceTables[$table].' as pivot')
-            ->join($this->options->sourceTables['roles'].' as source_role', 'source_role.id', '=', 'pivot.role_id');
+            ->join($this->options->sourceTables['roles'].' as source_role', 'source_role.id', '=', 'pivot.'.$this->options->sourceColumns['role_pivot']);
     }
 
     /** @return array<int,string> */
     private function sourceGrantIds(int|string $roleId): array
     {
         return $this->sourceRoleReferences('role_has_permissions')
-            ->join($this->options->sourceTables['permissions'].' as permission', 'permission.id', '=', 'pivot.permission_id')
+            ->join($this->options->sourceTables['permissions'].' as permission', 'permission.id', '=', 'pivot.'.$this->options->sourceColumns['permission_pivot'])
             ->where('source_role.id', $roleId)->pluck('permission.id')
             ->map(static fn ($id): string => (string) $id)->uniqueStrict()->sort(SORT_STRING)->values()->all();
     }
@@ -493,10 +529,12 @@ final class SpatieMigrationService
     private function migrateRolePermissions(): int
     {
         $count = 0;
+        $rolePivot = 'pivot.'.$this->options->sourceColumns['role_pivot'];
+        $permissionPivot = 'pivot.'.$this->options->sourceColumns['permission_pivot'];
 
         $this->sourceRoleReferences('role_has_permissions')
-            ->select('source_role.id as role_id', 'pivot.permission_id')
-            ->orderBy('pivot.role_id')->orderBy('pivot.permission_id')
+            ->select('source_role.id as role_id', $permissionPivot.' as permission_id')
+            ->orderBy($rolePivot)->orderBy($permissionPivot)
             ->each(function (object $row) use (&$count): void {
                 $roleId = $this->roleMap[$row->role_id]['id'] ?? null;
                 $permissionId = $this->resolveTargetPermissionId($row->permission_id);
@@ -539,7 +577,7 @@ final class SpatieMigrationService
         $count = 0;
 
         $rows = $this->sourceRoleReferences('model_has_roles')->select('pivot.*', 'source_role.id as source_role_id')
-            ->orderBy('pivot.role_id');
+            ->orderBy('pivot.'.$this->options->sourceColumns['role_pivot']);
         $this->orderBySourceModel($rows, 'model_has_roles', 'pivot');
         $rows->each(function (object $row) use (&$count): void {
             $roleId = $this->roleMap[$row->source_role_id]['id'] ?? null;
@@ -559,7 +597,7 @@ final class SpatieMigrationService
                 'only_for_role_id' => null,
                 $this->options->targetColumns['role_pivot'] => $roleId,
                 'model_type' => $row->model_type,
-                $this->options->targetColumns['model_morph'] => $row->model_id,
+                $this->options->targetColumns['model_morph'] => $row->{$this->options->sourceColumns['model_morph']},
             ]);
 
             $count++;
@@ -571,7 +609,7 @@ final class SpatieMigrationService
     /** @param 'model_has_roles'|'model_has_permissions' $source */
     private function orderBySourceModel(Builder $rows, string $source, string $alias): void
     {
-        $rows->orderBy($alias.'.model_type')->orderBy($alias.'.model_id');
+        $rows->orderBy($alias.'.model_type')->orderBy($alias.'.'.$this->options->sourceColumns['model_morph']);
         // A team-enabled source still needs its whole pivot key when importing without team scoping.
         $team = $this->options->teamColumn;
         if ($this->connection->getSchemaBuilder()->hasColumn($this->options->sourceTables[$source], $team)) {
@@ -595,7 +633,7 @@ final class SpatieMigrationService
     private function directPermissions(): Builder
     {
         $rows = $this->connection->table($this->options->sourceTables['model_has_permissions'].' as m')
-            ->join($this->options->sourceTables['permissions'].' as p', 'p.id', '=', 'm.permission_id');
+            ->join($this->options->sourceTables['permissions'].' as p', 'p.id', '=', 'm.'.$this->options->sourceColumns['permission_pivot']);
         $this->applyGuardFilter($rows);
 
         return $rows;
@@ -621,7 +659,7 @@ final class SpatieMigrationService
     private function directRoleConflicts(): array
     {
         $modelType = $this->sourceIdentity('model_type');
-        $modelId = $this->sourceIdentity('model_id');
+        $modelId = $this->sourceIdentity($this->options->sourceColumns['model_morph']);
         $teamId = $this->options->withTeams ? $this->sourceIdentity($this->options->teamColumn) : 'NULL';
         $holders = $this->directPermissions()->distinct()->selectRaw("{$modelType} AS model_type, {$modelId} AS model_id, {$teamId} AS team_id");
         $nameExpression = in_array($this->connection->getDriverName(), ['mysql', 'mariadb'], true)
@@ -677,10 +715,12 @@ final class SpatieMigrationService
         $rolePivot = $this->options->targetColumns['role_pivot'];
         $modelMorph = $this->options->targetColumns['model_morph'];
 
-        $rows = $this->directPermissions()->select('m.*')->orderBy('m.permission_id');
+        $sourcePermissionPivot = $this->options->sourceColumns['permission_pivot'];
+        $sourceModelMorph = $this->options->sourceColumns['model_morph'];
+        $rows = $this->directPermissions()->select('m.*')->orderBy('m.'.$sourcePermissionPivot);
         $this->orderBySourceModel($rows, 'model_has_permissions', 'm');
-        $rows->each(function (object $row) use (&$count, $rolePivot, $modelMorph): void {
-            $permissionId = $this->resolveTargetPermissionId($row->permission_id);
+        $rows->each(function (object $row) use (&$count, $rolePivot, $modelMorph, $sourcePermissionPivot, $sourceModelMorph): void {
+            $permissionId = $this->resolveTargetPermissionId($row->{$sourcePermissionPivot});
 
             if ($permissionId === null) {
                 return;
@@ -688,7 +728,8 @@ final class SpatieMigrationService
 
             $team = $this->teamId($row);
             $type = $team === null ? null : $this->teamType;
-            $roleName = 'user:'.$row->model_id.($team === null ? '' : ':team:'.$team);
+            $modelId = $row->{$sourceModelMorph};
+            $roleName = 'user:'.$modelId.($team === null ? '' : ':team:'.$team);
             $unique = ['name' => $roleName, 'context_type' => $type, 'context_id' => $team === null ? null : (string) $team];
 
             $now = $this->connection->raw('CURRENT_TIMESTAMP');
@@ -700,7 +741,7 @@ final class SpatieMigrationService
                 'only_for_role_id' => null,
                 $rolePivot => $roleId,
                 'model_type' => $row->model_type,
-                $modelMorph => $row->model_id,
+                $modelMorph => $modelId,
             ]);
 
             $count++;

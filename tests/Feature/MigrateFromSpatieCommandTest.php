@@ -512,6 +512,99 @@ it('rejects team role definitions before a flat import', function () {
         ->and(DB::table('pbac_model_has_roles')->count())->toBe(0);
 });
 
+it('uses the configured team column for every selected kind of scoped row', function (string $table, array $row) {
+    config(['permission.column_names.team_foreign_key' => 'organisation_id']);
+    foreach (['roles', 'model_has_roles', 'model_has_permissions'] as $source) {
+        Schema::table($source, fn (Blueprint $table) => $table->renameColumn('team_id', 'organisation_id'));
+    }
+    DB::table('roles')->insert(['id' => 1, 'name' => 'global', 'guard_name' => 'web']);
+    DB::table('permissions')->insert(['id' => 1, 'name' => 'posts.update', 'guard_name' => 'web']);
+    DB::table($table)->insert(['organisation_id' => 7, ...$row]);
+
+    $options = ['--collapse-direct-permissions' => true];
+    $this->artisan('pbac:migrate-from-spatie', $options)
+        ->expectsOutputToContain("Team-scoped rows in [{$table}]")->assertFailed();
+    $this->artisan('pbac:migrate-from-spatie', ['--commit' => true, ...$options])
+        ->expectsOutputToContain('--with-teams --team-model')->assertFailed();
+
+    expect(DB::table('pbac_roles')->count())->toBe(0)
+        ->and(DB::table('pbac_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_model_has_roles')->count())->toBe(0);
+
+    $this->artisan('pbac:migrate-from-spatie', [
+        '--commit' => true, '--with-teams' => true, '--team-model' => Project::class, ...$options,
+    ])->assertSuccessful();
+
+    expect(DB::table('pbac_roles')->where('context_type', Project::class)->pluck('context_id')->all())->toBe(['7'])
+        ->and(DB::table('pbac_model_has_roles')->count())->toBe($table === 'roles' ? 0 : 1);
+})->with([
+    'role definitions' => ['roles', ['id' => 2, 'name' => 'editor', 'guard_name' => 'web']],
+    'role memberships' => ['model_has_roles', ['role_id' => 1, 'model_type' => 'User', 'model_id' => 20]],
+    'direct grants' => ['model_has_permissions', ['permission_id' => 1, 'model_type' => 'User', 'model_id' => 20]],
+]);
+
+it('rejects a mistyped explicit team column before importing', function (bool $withTeams) {
+    seedSpatieFixture();
+    $this->artisan('pbac:migrate-from-spatie', [
+        '--team-column' => 'teams_id', '--with-teams' => $withTeams, '--team-model' => Project::class, '--commit' => true,
+    ])->expectsOutputToContain('Team column [teams_id] does not exist on source table [roles]')->assertFailed();
+
+    expect(DB::table('pbac_roles')->count())->toBe(0)
+        ->and(DB::table('pbac_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_model_has_roles')->count())->toBe(0);
+})->with(['flat import' => false, 'team import' => true]);
+
+it('requires the actual team key when the resolved column points to an ordinary source column', function (?string $configuredColumn, array $options) {
+    seedSpatieFixture();
+    config(['permission.column_names.team_foreign_key' => $configuredColumn]);
+    DB::table('model_has_roles')->insert(['role_id' => 1, 'team_id' => 7, 'model_type' => 'User', 'model_id' => 21]);
+    foreach (['roles', 'model_has_roles', 'model_has_permissions'] as $source) {
+        Schema::table($source, fn (Blueprint $table) => $table->renameColumn('team_id', 'organisation_id'));
+        Schema::table($source, fn (Blueprint $table) => $table->unsignedBigInteger($configuredColumn ?? 'team_id')->nullable());
+    }
+
+    $options = ['--collapse-direct-permissions' => true, '--commit' => true, ...$options];
+    $this->artisan('pbac:migrate-from-spatie', $options)
+        ->expectsOutputToContain('organisation_id')->expectsOutputToContain('--team-column')->assertFailed();
+    expect(DB::table('pbac_roles')->count())->toBe(0)
+        ->and(DB::table('pbac_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_model_has_roles')->count())->toBe(0);
+
+    $this->artisan('pbac:migrate-from-spatie', [
+        ...$options, '--team-column' => 'organisation_id', '--with-teams' => true, '--team-model' => Project::class,
+    ])->assertSuccessful();
+
+    expect(DB::table('pbac_roles')->where('context_type', Project::class)->orderBy('name')->orderBy('context_id')->pluck('context_id')->all())
+        ->toBe(['7', '1', '2', '1'])
+        ->and(DB::table('pbac_model_has_roles')->orderBy('model_id')->pluck('model_id')->all())->toBe([10, 20, 21, 30]);
+})->with([
+    'missing config' => [null, []],
+    'stale config' => ['workspace_id', []],
+    'wrong explicit column' => [null, ['--team-column' => 'team_id', '--with-teams' => true, '--team-model' => Project::class]],
+]);
+
+it('checks the composite primary key of each Spatie pivot for an unresolved team key', function (string $source, string $foreignKey) {
+    Schema::drop($source);
+    Schema::create($source, function (Blueprint $table) use ($foreignKey) {
+        $table->unsignedBigInteger($foreignKey);
+        $table->unsignedBigInteger('organisation_id');
+        $table->string('model_type');
+        $table->unsignedBigInteger('model_id');
+        $table->primary(['organisation_id', $foreignKey, 'model_id', 'model_type']);
+    });
+    DB::table('permissions')->insert(['id' => 1, 'name' => 'posts.update', 'guard_name' => 'web']);
+
+    $this->artisan('pbac:migrate-from-spatie', ['--commit' => true])
+        ->expectsOutputToContain("source table [{$source}]")->expectsOutputToContain('--team-column')->assertFailed();
+    expect(DB::table('pbac_permissions')->count())->toBe(0);
+})->with([
+    'role memberships' => ['model_has_roles', 'role_id'],
+    'direct grants' => ['model_has_permissions', 'permission_id'],
+]);
+
 it('rejects team memberships of global roles during a flat import', function () {
     DB::table('roles')->insert(['id' => 1, 'name' => 'editor', 'guard_name' => 'web']);
     DB::table('permissions')->insert(['id' => 1, 'name' => 'posts.update', 'guard_name' => 'web']);
@@ -565,6 +658,49 @@ it('preserves unscoped roles and grants in a guard-filtered flat import', functi
     $extra = DB::table('pbac_permissions')->insertGetId(['name' => 'extra']);
     DB::table('pbac_role_has_permissions')->insert(['role_id' => $reader, 'permission_id' => $extra]);
     $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('Conflicting roles: reader')->assertFailed();
+});
+
+it('imports a teamless Spatie schema with configured pivot and morph keys', function () {
+    config([
+        'permission.column_names.role_pivot_key' => 'legacy_role',
+        'permission.column_names.permission_pivot_key' => 'legacy_grant',
+        'permission.column_names.model_morph_key' => 'holder_key',
+    ]);
+    foreach ([
+        'roles' => 'roles_team_id_name_guard_name_unique',
+        'model_has_roles' => 'spatie_model_roles_unique',
+        'model_has_permissions' => 'spatie_model_permissions_unique',
+    ] as $source => $unique) {
+        Schema::table($source, function (Blueprint $table) use ($unique) {
+            $table->dropUnique($unique);
+            $table->dropIndex(['team_id']);
+            $table->dropColumn('team_id');
+        });
+    }
+    Schema::table('roles', fn (Blueprint $table) => $table->unique(['name', 'guard_name']));
+    Schema::table('role_has_permissions', function (Blueprint $table) {
+        $table->renameColumn('role_id', 'legacy_role');
+        $table->renameColumn('permission_id', 'legacy_grant');
+    });
+    foreach (['model_has_roles' => 'role', 'model_has_permissions' => 'grant'] as $source => $key) {
+        Schema::table($source, function (Blueprint $table) use ($key) {
+            $table->renameColumn($key === 'role' ? 'role_id' : 'permission_id', 'legacy_'.$key);
+            $table->renameColumn('model_id', 'holder_key');
+            $table->unique(['legacy_'.$key, 'holder_key', 'model_type']);
+            $table->timestamps();
+        });
+    }
+    DB::table('roles')->insert(['id' => 1, 'name' => 'editor', 'guard_name' => 'web']);
+    DB::table('permissions')->insert(['id' => 1, 'name' => 'posts.update', 'guard_name' => 'web']);
+    DB::table('role_has_permissions')->insert(['legacy_role' => 1, 'legacy_grant' => 1]);
+    DB::table('model_has_roles')->insert(['legacy_role' => 1, 'model_type' => 'User', 'holder_key' => 20]);
+    DB::table('model_has_permissions')->insert(['legacy_grant' => 1, 'model_type' => 'User', 'holder_key' => 30]);
+
+    $this->artisan('pbac:migrate-from-spatie', ['--collapse-direct-permissions' => true, '--commit' => true])->assertSuccessful();
+
+    expect(DB::table('pbac_roles')->whereNull('context_id')->orderBy('name')->pluck('name')->all())->toBe(['editor', 'user:30'])
+        ->and(DB::table('pbac_model_has_roles')->orderBy('model_id')->pluck('model_id')->all())->toBe([20, 30])
+        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(2);
 });
 
 it('resolves case-insensitive foreign keys to their source role and permission IDs', function (string $type, string $roleModel, string $permissionModel) {
