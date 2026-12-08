@@ -55,19 +55,19 @@ Gate::inspect('posts.update');         // Response, carrying a trace when enable
 PBAC evaluates applicable access policies on every Gate check, including for guests. Any denial
 wins. A policy can allow a managed permission even when the actor has no roles. If policies leave
 the decision open, PBAC checks the role decision cache and then `RolePermissionQuery`.
-`permissionNames()` lists only permissions from roles.
+Use `permissionNames()` to report role grants. An access policy can deny a listed ability or allow an unlisted one.
 
 ## The Gate fallback (the part that surprises people)
 
 An all-permission policy can deny an ability with no matching `Permission` row. Otherwise the
 configured fallback determines whether Laravel continues to its own gates and policies.
 
-| Config                                       | Effect                                                                                  |
-| :------------------------------------------- | :-------------------------------------------------------------------------------------- |
-| `pbac.gate.enabled`                          | Turns the whole integration off.                                                        |
-| `pbac.gate.before_hook_enabled`              | Registers (or not) the `Gate::before` hook.                                             |
-| `pbac.gate.manage_existing_permissions_only` | `true`: unknown abilities are handed back to Laravel. `false`: PBAC answers everything. |
-| `pbac.gate.fallback_to_laravel_gates`        | Whether a handed-back ability may still be granted by a native gate.                    |
+| Config                                       | Effect                                                                                                               |
+| :------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- |
+| `pbac.gate.enabled`                          | Turns the whole integration off.                                                                                     |
+| `pbac.gate.before_hook_enabled`              | Registers (or not) the `Gate::before` hook.                                                                          |
+| `pbac.gate.manage_existing_permissions_only` | `true` enables fallback for unknown abilities after all-permission policy denials. `false` denies unknown abilities. |
+| `pbac.gate.fallback_to_laravel_gates`        | Whether a handed-back ability may still be granted by a native gate.                                                 |
 
 So a policy that stops firing after installing PBAC usually means the ability now exists as a
 `Permission` row, and PBAC is answering it instead.

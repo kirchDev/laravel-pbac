@@ -18,6 +18,12 @@ final class PolicyStore
 {
     public function __construct(private readonly DecisionCache $cache) {}
 
+    /** @internal */
+    public static function policyPivotKey(): string
+    {
+        return strcasecmp((string) config('pbac.column_names.permission_pivot_key'), 'policy_id') === 0 ? 'policy_entry_id' : 'policy_id';
+    }
+
     /** @return class-string<AccessPolicy> */
     public function registeredClass(string $name): string
     {
@@ -64,7 +70,8 @@ final class PolicyStore
             }
 
             $links = DB::table(config('pbac.table_names.policy_has_permissions', 'policy_has_permissions'));
-            $links->where('policy_id', $id)->delete();
+            $policyKey = self::policyPivotKey();
+            $links->where($policyKey, $id)->delete();
 
             /** @var class-string<Model> $permission */
             $permission = config('pbac.models.permission');
@@ -72,7 +79,7 @@ final class PolicyStore
             $rows = [];
             foreach ($permissions as $ability) {
                 $permissionId = $permission::query()->where('name', $ability)->firstOrFail()->getKey();
-                $rows[$permissionId] = ['policy_id' => $id, $key => $permissionId];
+                $rows[$permissionId] = [$policyKey => $id, $key => $permissionId];
             }
             $links->insert(array_values($rows));
 

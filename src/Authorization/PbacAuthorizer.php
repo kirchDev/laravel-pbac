@@ -15,6 +15,7 @@ use KirchDev\Pbac\Queries\RolePermissionQuery;
 // PermissionResolver lives in the same namespace; no extra import.
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\Target;
+use Throwable;
 
 final class PbacAuthorizer implements Authorizer
 {
@@ -31,8 +32,17 @@ final class PbacAuthorizer implements Authorizer
         $record = Target::modelFromArguments($arguments);
         $target = $record === null ? null : ModelIdentifier::fromModel($record);
         $context = $this->manager->currentContext();
-        $owner = $record instanceof HasPbacContext ? $record->pbacContext() : null;
-        $policy = $this->policies->inspect($actor, $ability, $arguments, $context, $record, $owner);
+        try {
+            $owner = $record instanceof HasPbacContext ? $record->pbacContext() : null;
+            $policy = $this->policies->inspect($actor, $ability, $arguments, $context, $record, $owner);
+            if ($policy === null && $context !== null && $record instanceof HasPbacContext) {
+                if ($owner === null || $owner->getMorphClass() !== $context->getMorphClass() || (string) ModelIdentifier::persistedKey($owner) !== (string) ModelIdentifier::persistedKey($context)) {
+                    $context = null;
+                }
+            }
+        } catch (Throwable) {
+            $policy = Decision::deny('pbac.policy_denied', (new DecisionTrace)->add('policy_load_failed'));
+        }
         if ($policy !== null) {
             $this->remember($policy);
             $this->logDecision($actor, $ability, $policy);
@@ -40,11 +50,6 @@ final class PbacAuthorizer implements Authorizer
             return $policy;
         }
 
-        if ($context !== null && $record instanceof HasPbacContext) {
-            if ($owner === null || $owner->getMorphClass() !== $context->getMorphClass() || (string) ModelIdentifier::persistedKey($owner) !== (string) ModelIdentifier::persistedKey($context)) {
-                $context = null;
-            }
-        }
         $cacheKey = $this->cacheKey($actor, $ability, $target, $context);
 
         if ($this->cache->has($cacheKey)) {
@@ -131,7 +136,7 @@ final class PbacAuthorizer implements Authorizer
             'actor' => $actor instanceof Model
                 ? $actor->getMorphClass().':'.ModelIdentifier::persistedKey($actor)
                 : get_debug_type($actor),
-            'context' => $this->contextIdentifier(),
+            'context' => rescue($this->contextIdentifier(...), report: false),
             'trace' => $decision->trace()->visible(),
         ]);
     }

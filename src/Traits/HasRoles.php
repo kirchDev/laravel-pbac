@@ -39,6 +39,8 @@ trait HasRoles
                 ->delete();
             $model->getConnection()->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))
                 ->where('holder', self::assignmentLockKey($type, $id))->delete();
+            $model->getConnection()->table(config('pbac.table_names.policies', 'policies'))
+                ->where('context_type', $type)->where('context_id', (string) $id)->delete();
             app(DecisionCache::class)->reset();
         });
     }

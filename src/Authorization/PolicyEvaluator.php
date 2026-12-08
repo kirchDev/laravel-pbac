@@ -68,7 +68,7 @@ final readonly class PolicyEvaluator
             ->where(function (Builder $query) use ($links, $permissionKey) {
                 $query->where('p.all_permissions', true)->orWhereExists(function (Builder $query) use ($links, $permissionKey) {
                     $query->selectRaw('1')->from($links, 'link')
-                        ->whereColumn('link.policy_id', 'p.id')
+                        ->whereColumn('link.'.PolicyStore::policyPivotKey(), 'p.id')
                         ->whereColumn('link.'.$permissionKey, 'managed.permission_id');
                 });
             })

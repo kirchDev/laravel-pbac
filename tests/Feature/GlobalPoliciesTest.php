@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
+use KirchDev\Pbac\Contracts\HasPbacContext;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\ContextOwnedProject;
 use KirchDev\Pbac\Tests\Fixtures\ExampleAccessPolicy;
 use KirchDev\Pbac\Tests\Fixtures\Project;
+use KirchDev\Pbac\Tests\Fixtures\SoftDeletingTeam;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
 it('allows a managed permission through an application policy without a role', function () {
@@ -222,3 +228,143 @@ it('compares string context keys and morph aliases exactly on every database', f
     Pbac::setContext($original);
     expect($user->can('read'))->toBeFalse();
 });
+
+it('retires scoped policy entries only when the persisted context is permanently deleted', function () {
+    config(['pbac.policies' => ['reader' => ExampleAccessPolicy::class]]);
+    Schema::table('teams', fn (Blueprint $table) => $table->softDeletes());
+    $first = SoftDeletingTeam::create(['name' => 'First']);
+    $second = SoftDeletingTeam::create(['name' => 'Second']);
+    $store = Pbac::policies();
+    Permission::findOrCreate('read');
+    $firstId = $first->getKey();
+    $removed = $store->save('reader', 'all', permissions: ['read'], context: $first);
+    $kept = $store->save('reader', 'all', true, context: $second);
+    $global = $store->save('reader', 'users', true);
+    $first->delete();
+    expect($store->entries()->pluck('id')->all())->toContain($removed);
+    $first->restore();
+    expect(Pbac::inContext($first, fn () => Gate::forUser(null)->allows('read')))->toBeTrue();
+    $first->setAttribute('id', $second->getKey());
+    $first->forceDelete();
+    $replacement = SoftDeletingTeam::unguarded(fn () => SoftDeletingTeam::create(['id' => $firstId, 'name' => 'New team']));
+    expect($store->entries()->pluck('id')->all())->toBe([$kept, $global])
+        ->and(Pbac::inContext($replacement, fn () => Gate::forUser(null)->allows('read')))->toBeFalse();
+});
+
+it('authorizes only the current permission name after renaming a cached role grant', function () {
+    config(['pbac.gate.manage_existing_permissions_only' => false]);
+    $actor = User::create(['name' => 'Actor', 'email' => 'actor@example.test']);
+    $old = Permission::findOrCreate('old-name');
+    $actor->assignRole(Role::findOrCreate('reader')->givePermissionTo($old), global: true);
+    expect($actor->can('old-name'))->toBeTrue()->and($actor->can('new-name'))->toBeFalse();
+    $old->update(['name' => 'new-name']);
+    expect($actor->can('old-name'))->toBeFalse()->and($actor->can('new-name'))->toBeTrue();
+});
+
+it('denies when stored policy applicability cannot be loaded', function (bool $ownerFails) {
+    $actor = User::create(['name' => 'Actor', 'email' => 'actor@example.test']);
+    $actor->assignRole(Role::findOrCreate('reader')->givePermissionTo('read'), global: true);
+    $record = new class extends Model implements HasPbacContext
+    {
+        public function pbacContext(): ?Model
+        {
+            throw new RuntimeException('Cannot load owner');
+        }
+    };
+    $record->setRawAttributes(['id' => 1], sync: true);
+    $record->exists = true;
+    if (! $ownerFails) {
+        config(['pbac.table_names.policies' => 'unavailable_policies']);
+    }
+    $decision = Gate::forUser($actor)->inspect('read', $ownerFails ? [$record] : []);
+    expect($decision->denied())->toBeTrue();
+})->with(['record ownership' => true, 'policy discovery' => false]);
+
+it('logs a policy denial even when the active context identity is unavailable', function () {
+    config(['pbac.trace.log.enabled' => true]);
+    $context = Project::create(['name' => 'Workspace']);
+    Pbac::setContext($context);
+    $context->setRawAttributes([], sync: true);
+
+    expect(Gate::forUser(null)->inspect('read')->message())->toBe('pbac.policy_denied');
+});
+
+it('stores and checks filtered policies when the permission pivot key is named policy_id', function () {
+    config(['pbac.column_names.permission_pivot_key' => 'policy_id', 'pbac.policies' => ['reader' => ExampleAccessPolicy::class]]);
+    $this->restoreBaselineSchema();
+    $actor = User::create(['name' => 'Actor', 'email' => 'actor@example.test']);
+    Permission::findOrCreate('another');
+    $read = Permission::findOrCreate('read');
+    $store = Pbac::policies();
+    $policy = $store->save('reader', 'all', permissions: ['read']);
+    expect(DB::table('policy_has_permissions')->value('policy_id'))->toEqual($read->getKey())
+        ->and($actor->can('read'))->toBeTrue();
+    $store->save('reader', 'all', permissions: [], id: $policy);
+    expect($actor->can('read'))->toBeFalse();
+});
+
+it('protects a policy save overlapping migration rollback on independent connections', function (bool $rollbackFirst) {
+    config(['pbac.policies' => ['reader' => ExampleAccessPolicy::class]]);
+    Permission::findOrCreate('read');
+    $driver = DB::getDriverName();
+    $settings = array_diff_key(DB::connection()->getConfig(), ['name' => true]);
+    $file = null;
+    if ($driver === 'sqlite') {
+        $file = tempnam(sys_get_temp_dir(), 'pbac-policy-');
+        $pdo = DB::connection()->getPdo();
+        $pdo->exec('VACUUM INTO '.$pdo->quote($file));
+        $settings['database'] = $file;
+        $settings['busy_timeout'] = 100;
+    }
+    config(['database.connections.policy_first' => $settings, 'database.connections.policy_second' => $settings]);
+    $migration = require __DIR__.'/../../database/migrations/0001_01_01_000010_create_policies.php';
+    $rollback = fn () => $migration->down();
+    $save = fn () => Pbac::policies()->save('reader', 'all', permissions: ['read']);
+    $refused = null;
+    $second = DB::connection('policy_second');
+    try {
+        if ($driver === 'pgsql') {
+            $second->statement("SET lock_timeout = '100ms'");
+        } elseif ($driver !== 'sqlite') {
+            $second->statement('SET SESSION lock_wait_timeout = 1');
+            $second->statement('SET SESSION innodb_lock_wait_timeout = 1');
+        }
+
+        DB::listen(function (QueryExecuted $query) use ($rollbackFirst, $save, $rollback, &$refused) {
+            if ($query->connectionName !== 'policy_first' || $refused !== null) {
+                return;
+            }
+            $sql = strtolower($query->sql);
+            $atBoundary = $rollbackFirst ? str_starts_with($sql, 'select exists') : str_starts_with($sql, 'insert into') && str_contains($sql, 'policy_has_permissions');
+            if ($atBoundary) {
+                $refused = false;
+                try {
+                    DB::usingConnection('policy_second', $rollbackFirst ? $save : $rollback);
+                } catch (QueryException $error) {
+                    $refused = $error;
+                }
+            }
+        });
+        DB::usingConnection('policy_first', $rollbackFirst ? $rollback : $save);
+        expect($refused)->toBeInstanceOf(QueryException::class);
+        expect($driver === 'pgsql' ? $refused->getCode() : $refused->errorInfo[1])
+            ->toBe(match ($driver) {
+                'pgsql' => '55P03',
+                'sqlite' => 5,
+                default => 1205,
+            });
+        expect($second->getSchemaBuilder()->hasTable('policies'))->toBe(! $rollbackFirst)
+            ->and($second->getSchemaBuilder()->hasTable('policy_has_permissions'))->toBe(! $rollbackFirst);
+        if (! $rollbackFirst) {
+            expect($second->table('policies')->count())->toBe(1)
+                ->and($second->table('policy_has_permissions')->count())->toBe(1);
+            expect(fn () => DB::usingConnection('policy_second', $rollback))->toThrow(RuntimeException::class, 'Remove stored policies');
+        }
+    } finally {
+        DB::purge('policy_second');
+        DB::purge('policy_first');
+        if ($file !== null) {
+            unlink($file);
+        }
+    }
+})->with(['rollback acquired first' => true, 'save acquired first' => false]);

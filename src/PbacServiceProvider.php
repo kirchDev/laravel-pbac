@@ -88,12 +88,6 @@ class PbacServiceProvider extends PackageServiceProvider
         $this->registerPermissionCacheInvalidation();
     }
 
-    /**
-     * Flush the per-request permission cache whenever a Permission row is created
-     * or deleted within the same process — protects against stale negative hits
-     * (e.g. a Gate::allows() returning false because we cached "doesn't exist"
-     * before someone called Permission::findOrCreate() in the same request).
-     */
     private function registerPermissionCacheInvalidation(): void
     {
         /** @var class-string<Model> $permissionModel */
@@ -105,7 +99,7 @@ class PbacServiceProvider extends PackageServiceProvider
             }
         };
 
-        $permissionModel::created($flush);
+        $permissionModel::saved($flush);
         $permissionModel::deleted($flush);
     }
 

@@ -135,8 +135,9 @@ return [
     |--------------------------------------------------------------------------
     |
     | PBAC integrates with Laravel's authorization layer so applications can use
-    | $user->can(...), Gate::allows(...), and Gate::inspect(...). By default,
-    | PBAC only handles abilities that exist as permissions.
+    | $user->can(...), Gate::allows(...), and Gate::inspect(...). An applicable
+    | all-permission policy can deny an unknown ability. Otherwise, unknown
+    | abilities fall back to Laravel when both fallback settings are true.
     |
     */
 

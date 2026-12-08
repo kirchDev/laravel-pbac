@@ -143,7 +143,7 @@ $editor->givePermissionTo('posts.update', when: 'owns-record');
 $user->can('posts.update', $post);
 ```
 
-Each matching role can grant access independently. A missing record, unavailable condition or exception makes that grant inapplicable. Checks involving conditions use the current actor, active context and record each time. `permissionNames()` lists only grants that apply without a record.
+Each matching role can grant access independently. A missing record, unavailable condition or exception makes that grant inapplicable. Checks involving conditions use the current actor, active context and record each time. `permissionNames()` reports role grants that apply without a record.
 
 Repeating the same grant and condition is idempotent. To change or clear its condition, call `revokePermissionTo()` for the same permission and target, then grant it again.
 
@@ -322,15 +322,15 @@ Pbac::withUnredactedTrace(function () use ($user, $post) {
 
 ## 🧹 Cascade behaviour on delete
 
-| When you delete…                    | These rows go away automatically                                       |
-| :---------------------------------- | :--------------------------------------------------------------------- |
-| A `Role`                            | Permission grants, role assignments and assignments limited to it.     |
-| A `Permission`                      | Role grants and policy links referencing it.                           |
-| A `HasRoles` model through Eloquent | On hard deletion, its held assignments and memberships in its context. |
+| When you delete…                    | These rows go away automatically                                                        |
+| :---------------------------------- | :-------------------------------------------------------------------------------------- |
+| A `Role`                            | Permission grants, role assignments and assignments limited to it.                      |
+| A `Permission`                      | Role grants and policy links referencing it.                                            |
+| A `HasRoles` model through Eloquent | On hard deletion, its held assignments, memberships and policies scoped to its context. |
 
-Inherited access requires a live holder on each check, including after a soft or bulk deletion. Restoring a soft-deleted team restores access through its retained assignments.
+Inherited access requires a live holder on each check, including after a soft or bulk deletion. Restoring a soft-deleted team restores access through its retained assignments. Policies scoped to a soft-deleted context are also retained for restoration.
 
-Bulk deletes, quiet deletes and raw SQL bypass Eloquent’s deletion callbacks. When hard-deleting holders this way, clean both sides of `model_has_roles` in the same transaction before reusing a model ID. Match the holder by `model_type` and the configured model key, and its members by `context_type` and `context_id`. Apply the same cleanup to context models that do not use `HasRoles`. Capture audit records before deletion.
+Bulk deletes, quiet deletes and raw SQL bypass Eloquent’s deletion callbacks. When hard-deleting holders this way, clean both sides of `model_has_roles` in the same transaction before reusing a model ID. Match the holder by `model_type` and the configured model key, and its members by `context_type` and `context_id`. Also delete rows from the configured `policies` table with that persisted context type and ID. Their permission links cascade. Apply the same cleanup to context models that do not use `HasRoles`. Capture audit records before deletion.
 
 In that transaction, also delete the holder’s row from `pbac_assignment_locks` (configurable via `pbac.table_names.assignment_locks`). Match its `holder` column to `hash('sha256', $morphType . "\0" . (string) $id)` using the holder’s morph class and persisted primary key.
 
@@ -344,7 +344,7 @@ In that transaction, also delete the holder’s row from `pbac_assignment_locks`
 | `table_names.*`                  | Override defaults if they collide with existing tables.                                                                     |
 | `keys.*`                         | `id` / `uuid` / `ulid` for primary keys, model morphs, target morphs. Set **before** migrations.                            |
 | `column_names.*`                 | Pivot and morph key column names (handy for UUID setups).                                                                   |
-| `gate.fallback_to_laravel_gates` | Whether unmatched abilities fall back to native Laravel gates.                                                              |
+| `gate.fallback_to_laravel_gates` | Allow native gates to handle an unknown ability after applicable all-permission policies have had a chance to deny it.      |
 | `trace.enabled`                  | Capture per-decision explanations. Redacted in prod by default.                                                             |
 | `cache.*`                        | Reserved. Direct, unconditional role decisions use the request cache. Policies and conditions run on each applicable check. |
 | `register_octane_reset_listener` | Reset scoped state at Octane worker boundaries.                                                                             |
