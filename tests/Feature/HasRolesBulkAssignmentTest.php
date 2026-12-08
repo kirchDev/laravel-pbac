@@ -53,20 +53,25 @@ it('removes multiple roles in a single call', function () {
         ->and($user->hasRole($auditor))->toBeTrue();
 });
 
-it('syncs the active role set, detaching anything not in the input', function () {
+it('syncs the entire role set when no scope applies', function (bool $organisationsEnabled) {
     $user = User::query()->create(['name' => 'Bulk E', 'email' => 'bulk-e@example.com']);
 
-    $editor = Role::findOrCreate('editor');
+    $editor = Role::findOrCreate('editor', 1);
     $reviewer = Role::findOrCreate('reviewer');
     $auditor = Role::findOrCreate('auditor');
 
     $user->assignRoles($editor, $reviewer);
+    config(['pbac.organisation.enabled' => $organisationsEnabled]);
+    app(OrganisationResolver::class)->setOrganisationId($organisationsEnabled ? null : 1);
     $user->syncRoles([$reviewer, $auditor]);
 
     expect($user->hasRole($editor))->toBeFalse()
         ->and($user->hasRole($reviewer))->toBeTrue()
         ->and($user->hasRole($auditor))->toBeTrue();
-});
+})->with([
+    'no active organisation' => [true],
+    'organisations disabled' => [false],
+]);
 
 it('detaches every role when syncRoles receives an empty iterable', function () {
     $user = User::query()->create(['name' => 'Bulk F', 'email' => 'bulk-f@example.com']);
@@ -79,6 +84,23 @@ it('detaches every role when syncRoles receives an empty iterable', function () 
 
     expect($user->roles()->count())->toBe(0);
 });
+
+it('replaces only roles in the selected scope', function (bool $global, bool $clear, array $expected) {
+    $user = User::query()->create(['name' => 'Member', 'email' => 'member@example.com']);
+    $user->assignRoles(Role::findOrCreate('editor', 1), Role::findOrCreate('owner', 2), Role::findOrCreate('support'));
+    Role::findOrCreate('viewer', $global ? null : 1);
+    $outside = Role::findOrCreate('outside', 2);
+    app(OrganisationResolver::class)->setOrganisationId(1);
+
+    $user->syncRoles($clear ? [] : ['viewer', $outside], global: $global);
+
+    expect($user->roles()->orderBy('name')->pluck('name')->all())->toBe($expected);
+})->with([
+    'replace organisation roles' => [false, false, ['owner', 'support', 'viewer']],
+    'clear organisation roles' => [false, true, ['owner', 'support']],
+    'replace global roles' => [true, false, ['editor', 'owner', 'viewer']],
+    'clear global roles' => [true, true, ['editor', 'owner']],
+]);
 
 it('resolves bulk role names against the active organisation scope', function () {
     $resolver = app(OrganisationResolver::class);

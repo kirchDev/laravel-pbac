@@ -100,7 +100,23 @@ trait HasRoles
 
         $keys = $list === [] ? [] : $this->resolveRoleKeys($list, $global);
 
-        $this->roles()->sync($keys);
+        $relation = $this->roles();
+        $organisationEnabled = (bool) config('pbac.organisation.enabled', false);
+        $organisationId = $organisationEnabled && ! $global ? app(OrganisationResolver::class)->getOrganisationId() : null;
+
+        if ($organisationEnabled && ($global || $organisationId !== null)) {
+            $model = $relation->getRelated();
+            $scopedRoles = $model->newQuery()
+                ->where(config('pbac.column_names.organisation_foreign_key', 'organisation_id'), $organisationId)
+                ->select($model->getKeyName());
+
+            $relation->wherePivotIn($relation->getRelatedPivotKeyName(), clone $scopedRoles);
+            if ($keys !== []) {
+                $keys = $scopedRoles->whereKey($keys)->pluck($model->getKeyName())->all();
+            }
+        }
+
+        $relation->syncOrFail($keys);
         $this->resetPbacDecisionCache();
 
         return $this;
