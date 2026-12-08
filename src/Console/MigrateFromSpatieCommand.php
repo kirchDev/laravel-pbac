@@ -20,7 +20,7 @@ final class MigrateFromSpatieCommand extends Command
         {--team-column=team_id : Spatie team column on roles/model_has_roles/model_has_permissions}
         {--guard= : Only migrate rows where guard_name matches this value (otherwise all guards are imported)}
         {--guard-prefix : Prefix permission and role names with "<guard>:" — useful when migrating multiple guards into the guard-less PBAC schema}
-        {--with-teams : Import team-scoped role assignments}
+        {--with-teams : Preserve team scope using the model supplied by --team-model}
         {--team-model= : Eloquent model class or morph alias for teams}
         {--collapse-direct-permissions : Materialise model_has_permissions as per-user roles named "user:<id>"}
         {--commit : Persist the migration. Without this flag the command runs as a dry-run inside a rolled-back transaction.}

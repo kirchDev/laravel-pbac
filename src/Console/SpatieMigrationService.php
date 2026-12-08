@@ -114,6 +114,9 @@ final class SpatieMigrationService
                     $this->connection->statement("LOCK TABLE {$table} IN SHARE ROW EXCLUSIVE MODE");
                 }
                 $collapse = $this->shouldCollapseDirectPermissions();
+                if (! $this->options->withTeams) {
+                    $this->rejectScopedFlatImport($collapse);
+                }
                 $this->sourceNameExpression = $this->collatedSourceName();
                 $conflicts = $this->planRoleImport();
                 if ($collapse) {
@@ -186,6 +189,30 @@ final class SpatieMigrationService
         }
 
         return null;
+    }
+
+    private function rejectScopedFlatImport(bool $collapse): void
+    {
+        $table = $this->options->sourceTables['roles'];
+        $roles = $this->connection->table($table);
+        $this->applyGuardFilter($roles);
+        $this->rejectScopedRows($roles, $table, $this->options->teamColumn);
+
+        $memberships = $this->sourceRoleReferences('model_has_roles');
+        $this->applyGuardFilter($memberships, 'source_role.guard_name');
+        $this->rejectScopedRows($memberships, $this->options->sourceTables['model_has_roles'], 'pivot.'.$this->options->teamColumn);
+
+        if ($collapse) {
+            $this->rejectScopedRows($this->directPermissions(), $this->options->sourceTables['model_has_permissions'], 'm.'.$this->options->teamColumn);
+        }
+    }
+
+    private function rejectScopedRows(Builder $rows, string $table, string $column): void
+    {
+        if ($this->connection->getSchemaBuilder()->hasColumn($table, $this->options->teamColumn)
+            && $rows->whereNotNull($column)->exists()) {
+            throw new RuntimeException("Team-scoped rows in [{$table}] require --with-teams --team-model to preserve their scope.");
+        }
     }
 
     private function migratePermissions(): int
@@ -695,10 +722,10 @@ final class SpatieMigrationService
             ->value('id');
     }
 
-    private function applyGuardFilter(Builder $query): void
+    private function applyGuardFilter(Builder $query, string $column = 'guard_name'): void
     {
         if ($this->options->guardFilter !== null && $this->options->guardFilter !== '') {
-            $query->where('guard_name', $this->options->guardFilter);
+            $query->where($column, $this->options->guardFilter);
         }
     }
 

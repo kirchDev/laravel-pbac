@@ -229,7 +229,9 @@ it('filters to a single guard when --guard is provided', function () {
 it('namespaces ability names by guard when --guard-prefix is set', function () {
     seedSpatieFixture();
 
-    $this->artisan('pbac:migrate-from-spatie', ['--guard-prefix' => true, '--commit' => true])->assertSuccessful();
+    $this->artisan('pbac:migrate-from-spatie', [
+        '--guard-prefix' => true, '--with-teams' => true, '--team-model' => Project::class, '--commit' => true,
+    ])->assertSuccessful();
 
     expect(DB::table('pbac_permissions')->where('name', 'web:posts.update')->exists())->toBeTrue()
         ->and(DB::table('pbac_permissions')->where('name', 'api:billing.view')->exists())->toBeTrue()
@@ -495,17 +497,74 @@ it('preserves the exact source morph type when checking synthetic role ownership
     expect(DB::table('pbac_roles')->count())->toBe(0);
 });
 
-it('checks existing grants in a flat import while preserving the combined grants of matching source names', function () {
+it('rejects team role definitions before a flat import', function () {
     seedSpatieFixture();
+    DB::table('model_has_roles')->whereNotNull('team_id')->delete();
     DB::table('role_has_permissions')->insert(['role_id' => 3, 'permission_id' => 2]);
-    $options = ['--commit' => true];
+
+    $this->artisan('pbac:migrate-from-spatie', ['--commit' => true])
+        ->expectsOutputToContain('--with-teams --team-model')
+        ->assertFailed();
+
+    expect(DB::table('pbac_roles')->count())->toBe(0)
+        ->and(DB::table('pbac_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_model_has_roles')->count())->toBe(0);
+});
+
+it('rejects team memberships of global roles during a flat import', function () {
+    DB::table('roles')->insert(['id' => 1, 'name' => 'editor', 'guard_name' => 'web']);
+    DB::table('permissions')->insert(['id' => 1, 'name' => 'posts.update', 'guard_name' => 'web']);
+    DB::table('role_has_permissions')->insert(['role_id' => 1, 'permission_id' => 1]);
+    DB::table('model_has_roles')->insert(['role_id' => 1, 'team_id' => 7, 'model_type' => 'User', 'model_id' => 20]);
+
+    $this->artisan('pbac:migrate-from-spatie', ['--commit' => true])
+        ->expectsOutputToContain('--with-teams --team-model')
+        ->assertFailed();
+
+    expect(DB::table('pbac_roles')->count())->toBe(0)
+        ->and(DB::table('pbac_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_model_has_roles')->count())->toBe(0);
+});
+
+it('rejects selected team direct grants during a flat import', function () {
+    DB::table('permissions')->insert(['id' => 1, 'name' => 'posts.update', 'guard_name' => 'web']);
+    DB::table('model_has_permissions')->insert(['permission_id' => 1, 'team_id' => 7, 'model_type' => 'User', 'model_id' => 20]);
+
+    $this->artisan('pbac:migrate-from-spatie')->assertSuccessful();
+    $this->artisan('pbac:migrate-from-spatie', ['--guard' => 'api', '--collapse-direct-permissions' => true])->assertSuccessful();
+    $this->artisan('pbac:migrate-from-spatie', ['--commit' => true, '--collapse-direct-permissions' => true])
+        ->expectsOutputToContain('--with-teams --team-model')
+        ->assertFailed();
+
+    expect(DB::table('pbac_roles')->count())->toBe(0)
+        ->and(DB::table('pbac_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(0)
+        ->and(DB::table('pbac_model_has_roles')->count())->toBe(0);
+});
+
+it('preserves unscoped roles and grants in a guard-filtered flat import', function () {
+    seedSpatieFixture();
+    DB::table('model_has_roles')->insert(['role_id' => 1, 'team_id' => 7, 'model_type' => 'User', 'model_id' => 10]);
+    DB::table('roles')->insert(['id' => 4, 'name' => 'reader', 'guard_name' => 'api']);
+    DB::table('role_has_permissions')->insert(['role_id' => 4, 'permission_id' => 3]);
+    DB::table('model_has_roles')->insert(['role_id' => 4, 'model_type' => 'User', 'model_id' => 40]);
+    DB::table('model_has_permissions')->insert(['permission_id' => 3, 'model_type' => 'User', 'model_id' => 50]);
+
+    $options = ['--guard' => 'api', '--collapse-direct-permissions' => true, '--commit' => true];
     $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
     $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
 
-    $role = DB::table('pbac_roles')->where('name', 'editor')->value('id');
-    $extra = DB::table('pbac_permissions')->where('name', 'billing.view')->value('id');
-    DB::table('pbac_role_has_permissions')->insert(['role_id' => $role, 'permission_id' => $extra]);
-    $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('editor')->assertFailed();
+    expect(DB::table('pbac_roles')->whereNull('context_id')->orderBy('name')->pluck('name')->all())->toBe(['reader', 'user:50'])
+        ->and(DB::table('pbac_permissions')->pluck('name')->all())->toBe(['billing.view'])
+        ->and(DB::table('pbac_role_has_permissions')->count())->toBe(2)
+        ->and(DB::table('pbac_model_has_roles')->orderBy('model_id')->pluck('model_id')->all())->toBe([40, 50]);
+
+    $reader = DB::table('pbac_roles')->where('name', 'reader')->value('id');
+    $extra = DB::table('pbac_permissions')->insertGetId(['name' => 'extra']);
+    DB::table('pbac_role_has_permissions')->insert(['role_id' => $reader, 'permission_id' => $extra]);
+    $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('Conflicting roles: reader')->assertFailed();
 });
 
 it('resolves case-insensitive foreign keys to their source role and permission IDs', function (string $type, string $roleModel, string $permissionModel) {
