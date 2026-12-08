@@ -22,14 +22,12 @@ return new class extends Migration
         $roles = config('pbac.table_names.roles', 'roles');
         $assignments = config('pbac.table_names.model_has_roles', 'model_has_roles');
         $role = config('pbac.column_names.role_pivot_key') ?: 'role_id';
-        if (! Schema::hasTable($roles)) {
-            return;
-        }
         $scope = $this->legacyColumn($roles);
         if ($scope === null) {
             return;
         }
-        $scoped = DB::table($roles)->whereNotNull($scope);
+        $this->ensureLegacyColumnCanBeRemoved($scope);
+        $scoped = DB::table($roles)->useWritePdo()->whereNotNull($scope);
         $groups = (clone $scoped)->select('name')->distinct()->pluck('name')
             ->map(fn ($name) => (clone $scoped)->where('name', $name)->orderBy('id')->get());
         if ($groups->isNotEmpty() && ! is_subclass_of($this->legacyContextModel ?? '', Model::class)) {
@@ -100,7 +98,7 @@ return new class extends Migration
         }
 
         // A legacy column's collation may fold two different morph types or string keys.
-        return DB::table($table.' as g')->leftJoin(config('pbac.table_names.permissions').' as p', 'p.id', '=', 'g.'.$permission)
+        return DB::table($table.' as g')->useWritePdo()->leftJoin(config('pbac.table_names.permissions').' as p', 'p.id', '=', 'g.'.$permission)
             ->where('g.'.$roleColumn, $roleId)->get($columns)
             ->map(static fn (object $row): string => serialize([$row->parent_id ?? $row->{$permission}, $row->target_type, $row->{$target}, $row->condition ?? null]))
             ->uniqueStrict()->sort(SORT_STRING)->values()->all();

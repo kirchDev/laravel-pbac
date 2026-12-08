@@ -20,10 +20,11 @@ return new class extends Migration
         $model = config('pbac.column_names.model_morph_key', 'model_id');
 
         $scope = $this->indexedOrganisationColumn($roles, 'roles_legacy_context_type_index') ?? $this->indexedOrganisationColumn($roles);
+        $this->ensureLegacyColumnCanBeRemoved($scope);
         if ($scope === null && $this->unindexedLegacyColumns($roles) !== []) {
             throw new RuntimeException('An earlier migration may have removed the organisation index. Publish pbac-organisation-upgrade, set legacyScopeColumn and legacyContextModel in its migration, then rerun migrate.');
         }
-        if ($scope !== null && DB::table($roles)->whereNotNull($scope)->exists()) {
+        if ($scope !== null && DB::table($roles)->useWritePdo()->whereNotNull($scope)->exists()) {
             throw new RuntimeException('Publish pbac-organisation-upgrade and configure its migration before running migrate again.');
         }
         $conflicts = $this->conflictingGlobalNames($roles, $scope);

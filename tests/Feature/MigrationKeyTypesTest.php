@@ -84,12 +84,12 @@ function createWithKey(string $class, string $type, int $number): Model
 }
 
 /**
- * Replace the suite's schema with the one 0.7 created, organisations switched on.
+ * Create the shipped 0.7 schema with the requested organisation configuration.
  */
-function installSchemaFrom07(string $organisationKeyType = 'id'): void
+function installSchemaFrom07(string $organisationKeyType = 'id', bool $organisations = true): void
 {
     config([
-        'pbac.organisation.enabled' => true,
+        'pbac.organisation.enabled' => $organisations,
         'pbac.keys.organisation_key_type' => $organisationKeyType,
     ]);
     foreach (glob(__DIR__.'/../Fixtures/migrations-0.7/*.php') as $path) {
@@ -216,6 +216,72 @@ function databaseIgnoresCase(): bool
 {
     return in_array(DB::getDriverName(), ['mysql', 'mariadb'], true);
 }
+
+it('requires SQLite 3.35 only when removing an organisation column', function (bool $organisations, bool $convert) {
+    if (DB::getDriverName() !== 'sqlite') {
+        $this->markTestSkipped('Exercises the SQLite version requirement.');
+    }
+
+    if (version_compare(DB::connection()->getServerVersion(), '3.35', '>=')) {
+        DB::connection()->setPdo(new class('sqlite::memory:') extends PDO
+        {
+            public function getAttribute(int $attribute): mixed
+            {
+                return $attribute === PDO::ATTR_SERVER_VERSION ? '3.34.1' : parent::getAttribute($attribute);
+            }
+        });
+    }
+    Schema::enableForeignKeyConstraints();
+    installSchemaFrom07(organisations: $organisations);
+    $role = DB::table('roles')->insertGetId(['name' => 'editor'] + ($organisations && $convert ? ['organisation_id' => 42] : []));
+    DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => User::class, 'model_id' => 10]);
+
+    if ($convert) {
+        $migration = require __DIR__.'/../../database/organisation-upgrade/0001_01_01_000011_convert_organisation_roles_to_contexts.php';
+        $migration->legacyContextModel = Project::class;
+    } else {
+        $migration = require __DIR__.'/../../database/migrations/0001_01_01_000005_scope_role_assignments_to_contexts.php';
+    }
+    if ($organisations) {
+        $before = pbacDatabaseSnapshot();
+        expect(fn () => $migration->up())->toThrow(RuntimeException::class, 'Upgrade SQLite to 3.35');
+        expect(pbacDatabaseSnapshot())->toBe($before);
+    } else {
+        $migration->up();
+        expect(DB::table('model_has_roles')->where('role_id', $role)->count())->toBe(1)
+            ->and(Schema::hasColumn('roles', 'context_type'))->toBe(! $convert);
+    }
+})->with(['legacy column' => true, 'without organisations' => false])->with(['optional conversion' => true, 'normal migration' => false]);
+
+it('uses the writer for organisation migration schema checks and data reads', function () {
+    seedOrganisationRoles('editor', 'editor', 1);
+    $connection = DB::connection();
+    $replica = DB::build(['name' => 'replica'] + $connection->getConfig());
+    $replica->statement('CREATE TEMPORARY TABLE roles (id INTEGER, name VARCHAR(100), organisation_id INTEGER)');
+    expect($replica->table('roles')->count())->toBe(0)
+        ->and($connection->table('roles')->count())->toBe(2);
+
+    $original = $connection->getRawReadPdo();
+    $replicaReads = 0;
+    $connection->setReadPdo(function () use ($replica, &$replicaReads) {
+        $replicaReads++;
+
+        return $replica->getPdo();
+    });
+    try {
+        $normal = require __DIR__.'/../../database/migrations/0001_01_01_000005_scope_role_assignments_to_contexts.php';
+        expect(fn () => $normal->up())->toThrow(RuntimeException::class, 'pbac-organisation-upgrade');
+        $conversion = require __DIR__.'/../../database/organisation-upgrade/0001_01_01_000011_convert_organisation_roles_to_contexts.php';
+        $conversion->legacyContextModel = Project::class;
+        $conversion->up();
+        $normal->up();
+    } finally {
+        $connection->setReadPdo($original);
+    }
+    expect($replicaReads)->toBe(0)
+        ->and(DB::table('model_has_roles')->where('role_id', 4)->orderBy('context_id')->pluck('context_id')->all())->toBe(['1', '2'])
+        ->and(DB::table('role_has_permissions')->where('role_id', 4)->value('permission_id'))->toBe(1);
+});
 
 it('merges organisation roles whose names the database treats as equal', function () {
     seedOrganisationRoles('Editor', 'editor', 1);

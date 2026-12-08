@@ -9,6 +9,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use RuntimeException;
 
 /** @internal Shared by the published context schema and organisation upgrade migrations. */
 trait PreparesRoleContexts
@@ -21,6 +22,14 @@ trait PreparesRoleContexts
             $connection->transaction($this->migrateRoleContexts(...));
         } else {
             $this->migrateRoleContexts();
+        }
+    }
+
+    private function ensureLegacyColumnCanBeRemoved(?string $scope): void
+    {
+        $connection = DB::connection();
+        if ($scope !== null && $connection instanceof SQLiteConnection && version_compare($connection->getServerVersion(), '3.35', '<')) {
+            throw new RuntimeException('Upgrade SQLite to 3.35 or later before removing the legacy organisation column.');
         }
     }
 
@@ -87,7 +96,7 @@ trait PreparesRoleContexts
     private function conflictingGlobalNames(string $roles, ?string $scope): array
     {
         /** @var list<string> $names */
-        $names = DB::table($roles)->when($scope !== null, fn ($q) => $q->whereNull($scope))
+        $names = DB::table($roles)->useWritePdo()->when($scope !== null, fn ($q) => $q->whereNull($scope))
             ->when($this->columnNamed($roles, 'context_type') !== null, fn ($q) => $q->whereNull('context_type'))
             ->groupBy('name')->havingRaw('COUNT(*) > 1')->pluck('name')->all();
 

@@ -363,7 +363,7 @@ and multi-tenancy differences and the built-in import command:
 
 ### Upgrading from organisation roles
 
-Fresh installations and 0.7 databases without organisation roles need only `php artisan vendor:publish --tag=pbac-migrations` and `php artisan migrate`. The normal migrations remove an empty legacy organisation column, including one with a custom name.
+Fresh installations and 0.7 databases without organisation roles need only `php artisan vendor:publish --tag=pbac-migrations` and `php artisan migrate`. The normal migrations remove an empty legacy organisation column, including one with a custom name. On SQLite, removing a legacy organisation column requires version 3.35 or later.
 
 A 0.7 database with organisation roles requires both publish tags.
 
