@@ -25,8 +25,15 @@ final class RevokeRoleCommand extends RoleCommand
     {
         // resolveTarget() rejects targets without the HasRoles trait; method_exists
         // carries that guarantee into static analysis.
-        if (method_exists($target, 'removeRole')) {
-            $target->removeRole($role, $global, onlyForRole: $this->onlyForRole());
+        if (! method_exists($target, 'removeRole')) {
+            return;
+        }
+
+        $onlyForRole = $this->onlyForRole();
+        if ($onlyForRole === null) {
+            $target->removeRole($role, $global);
+        } else {
+            $target->removeRole($role, $global, onlyForRole: $onlyForRole);
         }
     }
 }

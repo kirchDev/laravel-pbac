@@ -25,8 +25,15 @@ final class AssignRoleCommand extends RoleCommand
     {
         // resolveTarget() rejects targets without the HasRoles trait; method_exists
         // carries that guarantee into static analysis.
-        if (method_exists($target, 'assignRole')) {
-            $target->assignRole($role, $global, onlyForRole: $this->onlyForRole());
+        if (! method_exists($target, 'assignRole')) {
+            return;
+        }
+
+        $onlyForRole = $this->onlyForRole();
+        if ($onlyForRole === null) {
+            $target->assignRole($role, $global);
+        } else {
+            $target->assignRole($role, $global, onlyForRole: $onlyForRole);
         }
     }
 }

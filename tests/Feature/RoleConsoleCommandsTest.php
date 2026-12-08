@@ -8,6 +8,7 @@ use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\Team;
+use KirchDev\Pbac\Tests\Fixtures\TeamWithRoleWrappers;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
 function pbacConsoleUser(string $email = 'first@example.test'): User
@@ -43,6 +44,24 @@ it('revokes a global role from a target', function () {
     ])->assertSuccessful();
 
     expect($user->fresh()->hasRole('admin', global: true))->toBeFalse();
+});
+
+it('assigns and revokes a role through two-argument model wrappers', function () {
+    $team = Team::create(['name' => 'Editors']);
+    $target = TeamWithRoleWrappers::findOrFail($team->getKey());
+    Role::findOrCreate('editor');
+    $options = [
+        'identifier' => (string) $target->getKey(),
+        'role' => 'editor',
+        '--global' => true,
+        '--model' => TeamWithRoleWrappers::class,
+    ];
+
+    $this->artisan('pbac:role:assign', $options)->assertSuccessful();
+    expect($target->fresh()->hasRole('editor', global: true))->toBeTrue();
+
+    $this->artisan('pbac:role:revoke', $options)->assertSuccessful();
+    expect($target->fresh()->hasRole('editor', global: true))->toBeFalse();
 });
 
 it('assigns an context-specific role within the given project', function () {
