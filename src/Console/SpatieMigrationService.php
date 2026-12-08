@@ -219,8 +219,8 @@ final class SpatieMigrationService
                 throw new RuntimeException('Pass --team-model with the model class or morph alias of the team.');
             }
             $this->teamType = (new $class)->getMorphClass();
-            $teamAssignments = $this->connection->table($this->options->sourceTables['model_has_roles'])
-                ->whereNotNull($this->options->teamColumn)->distinct()->pluck('role_id')->flip();
+            $teamAssignments = $this->sourceRoleReferences('model_has_roles')
+                ->whereNotNull('pivot.'.$this->options->teamColumn)->distinct()->pluck('source_role.id')->flip();
         }
 
         $source = $this->connection->table($this->options->sourceTables['roles']);
@@ -327,11 +327,20 @@ final class SpatieMigrationService
         return $this->options->withTeams ? ($row->{$this->options->teamColumn} ?? null) : null;
     }
 
+    /** @param 'role_has_permissions'|'model_has_roles' $table */
+    private function sourceRoleReferences(string $table): Builder
+    {
+        // Resolve through the parent column's equality before indexing IDs in PHP.
+        return $this->connection->table($this->options->sourceTables[$table].' as pivot')
+            ->join($this->options->sourceTables['roles'].' as source_role', 'source_role.id', '=', 'pivot.role_id');
+    }
+
     /** @return array<int,string> */
     private function sourceGrantIds(int|string $roleId): array
     {
-        return $this->connection->table($this->options->sourceTables['role_has_permissions'])
-            ->where('role_id', $roleId)->pluck('permission_id')
+        return $this->sourceRoleReferences('role_has_permissions')
+            ->join($this->options->sourceTables['permissions'].' as permission', 'permission.id', '=', 'pivot.permission_id')
+            ->where('source_role.id', $roleId)->pluck('permission.id')
             ->map(static fn ($id): string => (string) $id)->uniqueStrict()->sort(SORT_STRING)->values()->all();
     }
 
@@ -451,8 +460,8 @@ final class SpatieMigrationService
     {
         $count = 0;
 
-        $this->connection->table($this->options->sourceTables['role_has_permissions'])
-            ->orderBy($this->options->sourceTables['role_has_permissions'].'.role_id')
+        $this->sourceRoleReferences('role_has_permissions')
+            ->select('source_role.id as role_id', 'pivot.permission_id')->orderBy('source_role.id')
             ->each(function (object $row) use (&$count): void {
                 $roleId = $this->roleMap[$row->role_id]['id'] ?? null;
                 $permissionId = $this->resolveTargetPermissionId($row->permission_id);
@@ -497,22 +506,22 @@ final class SpatieMigrationService
     {
         $count = 0;
 
-        $this->connection->table($this->options->sourceTables['model_has_roles'])
-            ->orderBy('role_id')
+        $this->sourceRoleReferences('model_has_roles')
+            ->select('pivot.*', 'source_role.id as source_role_id')->orderBy('source_role.id')
             ->each(function (object $row) use (&$count): void {
-                $roleId = $this->roleMap[$row->role_id]['id'] ?? null;
+                $roleId = $this->roleMap[$row->source_role_id]['id'] ?? null;
 
                 if ($roleId === null) {
                     return;
                 }
 
-                $team = $this->roleMap[$row->role_id]['team'];
+                $team = $this->roleMap[$row->source_role_id]['team'];
                 $assignedTeam = $this->teamId($row);
                 if ($team === null && $assignedTeam !== null) {
                     $team = $assignedTeam;
-                    $roleId = $this->teamCopyIds[$row->role_id];
+                    $roleId = $this->teamCopyIds[$row->source_role_id];
                 } elseif ($assignedTeam !== null && (string) $assignedTeam !== (string) $team) {
-                    throw new RuntimeException("Role [{$row->role_id}] and assignment have different team scopes.");
+                    throw new RuntimeException("Role [{$row->source_role_id}] and assignment have different team scopes.");
                 }
                 $this->connection->table($this->options->targetTables['model_has_roles'])->updateOrInsert([
                     'only_for_role_id' => null,

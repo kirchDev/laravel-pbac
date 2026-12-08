@@ -97,14 +97,15 @@ return new class extends Migration
         $target = config('pbac.column_names.target_morph_key', 'target_id');
 
         $table = config('pbac.table_names.role_has_permissions');
-        $columns = [$permission, 'target_type', $target];
+        $columns = ['p.id as parent_id', 'g.'.$permission, 'g.target_type', 'g.'.$target];
         if (Schema::hasColumn($table, 'condition')) {
-            $columns[] = 'condition';
+            $columns[] = 'g.condition';
         }
 
         // A legacy column's collation may fold two different morph types or string keys.
-        return DB::table($table)->where($roleColumn, $roleId)->get($columns)
-            ->map(static fn (object $row): string => serialize((array) $row))
+        return DB::table($table.' as g')->leftJoin(config('pbac.table_names.permissions').' as p', 'p.id', '=', 'g.'.$permission)
+            ->where('g.'.$roleColumn, $roleId)->get($columns)
+            ->map(static fn (object $row): string => serialize([$row->parent_id ?? $row->{$permission}, $row->target_type, $row->{$target}, $row->condition ?? null]))
             ->uniqueStrict()->sort(SORT_STRING)->values()->all();
     }
 

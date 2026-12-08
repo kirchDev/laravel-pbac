@@ -41,15 +41,18 @@ beforeEach(function () {
     createSpatieFixtureTables();
 });
 
-function createSpatieFixtureTables(string $keyType = 'id'): void
+function createSpatieFixtureTables(string $keyType = 'id', ?string $collation = null): void
 {
-    $addKey = function (Blueprint $table, string $column) use ($keyType): void {
+    $addKey = function (Blueprint $table, string $column) use ($keyType, $collation): void {
         if ($keyType === 'id') {
             $column === 'id' ? $table->id() : $table->unsignedBigInteger($column);
 
             return;
         }
         $definition = $keyType === 'uuid' ? $table->uuid($column) : $table->ulid($column);
+        if ($collation !== null) {
+            $definition->collation($collation);
+        }
         if ($column === 'id') {
             $definition->primary();
         }
@@ -454,3 +457,31 @@ it('checks existing grants in a flat import while preserving the combined grants
     DB::table('pbac_role_has_permissions')->insert(['role_id' => $role, 'permission_id' => $extra]);
     $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('editor')->assertFailed();
 });
+
+it('resolves case-insensitive foreign keys to their source role and permission IDs', function (string $type, string $roleModel, string $permissionModel) {
+    if (! in_array(DB::getDriverName(), ['mysql', 'sqlite', 'mariadb'], true)) {
+        $this->markTestSkipped('Exercises a case-insensitive Spatie source schema.');
+    }
+    config(['pbac.keys.primary_key_type' => $type, 'pbac.models.role' => $roleModel, 'pbac.models.permission' => $permissionModel]);
+    $this->restoreBaselineSchema();
+    createSpatieFixtureTables($type, DB::getDriverName() === 'sqlite' ? 'NOCASE' : null);
+    $ids = $type === 'uuid'
+        ? ['aaaa0000-0000-4000-8000-000000000001', 'aaaa0000-0000-4000-8000-000000000002', 'aaaa0000-0000-4000-8000-000000000003', 'aaaa0000-0000-4000-8000-000000000004']
+        : ['01arz3ndektsv4rrffq69g5fav', '01arz3ndektsv4rrffq69g5faw', '01arz3ndektsv4rrffq69g5fax', '01arz3ndektsv4rrffq69g5fay'];
+    [$editor, $first, $duplicate, $ability] = $ids;
+    DB::table('permissions')->insert(['id' => $ability, 'name' => 'edit', 'guard_name' => 'web']);
+    foreach ([[$editor, null, 'editor'], [$first, 1, 'reader'], [$duplicate, 2, 'reader']] as [$id, $team, $name]) {
+        DB::table('roles')->insert(['id' => $id, 'team_id' => $team, 'name' => $name, 'guard_name' => 'web']);
+        DB::table('role_has_permissions')->insert(['role_id' => strtoupper($id), 'permission_id' => $id === $first ? $ability : strtoupper($ability)]);
+        DB::table('model_has_roles')->insert(['role_id' => strtoupper($id), 'team_id' => $team ?? 3, 'model_type' => 'User', 'model_id' => 7]);
+    }
+    $options = ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true];
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    $copy = DB::table('pbac_roles')->where('name', 'editor')->whereNotNull('context_type')->sole();
+    expect(DB::table('pbac_model_has_roles')->orderBy('context_id')->pluck('role_id')->all())->toBe([$first, $first, $copy->id])
+        ->and(DB::table('pbac_role_has_permissions')->pluck('role_id')->all())->toEqualCanonicalizing([$editor, $first, $copy->id]);
+})->with([
+    ['uuid', UuidRole::class, UuidPermission::class],
+    ['ulid', UlidRole::class, UlidPermission::class],
+]);

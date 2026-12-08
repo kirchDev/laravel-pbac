@@ -104,3 +104,24 @@ it('compares exact target identities and conditions when checking legacy grants'
     expect(fn () => $migration->up())->toThrow(RuntimeException::class, 'Conflicting roles: editor');
     expect(Schema::hasColumn('legacy_roles', 'tenant_key'))->toBeTrue();
 });
+
+it('merges legacy roles whose foreign keys reference different spellings of the same permission', function () {
+    if (! in_array(DB::getDriverName(), ['mysql', 'mariadb', 'sqlite'], true)) {
+        $this->markTestSkipped('Exercises a case-insensitive legacy permission key.');
+    }
+    $migration = legacyRoleContextMigration();
+    config(['pbac.table_names.permissions' => 'legacy_permissions']);
+    Schema::create('legacy_permissions', function (Blueprint $table) {
+        $key = $table->string('id', 36)->primary();
+        if (DB::getDriverName() === 'sqlite') {
+            $key->collation('NOCASE');
+        }
+    });
+    $permission = 'aaaa0000-0000-4000-8000-000000000001';
+    DB::table('legacy_permissions')->insert(['id' => $permission]);
+    Schema::table('legacy_grants', fn (Blueprint $table) => $table->string('permission_id', 36)->change());
+    DB::table('legacy_grants')->update(['permission_id' => $permission]);
+    DB::table('legacy_grants')->where('role_id', 5)->update(['permission_id' => strtoupper($permission)]);
+    $migration->up();
+    expect(DB::table('legacy_roles')->orderBy('id')->pluck('id')->all())->toBe([4, 9]);
+});
