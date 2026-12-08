@@ -90,7 +90,7 @@ class PbacServiceProvider extends PackageServiceProvider
     public function packageBooted(): void
     {
         if ((bool) config('pbac.gate.enabled', true) && (bool) config('pbac.gate.before_hook_enabled', true)) {
-            Gate::before(fn (mixed $user, string $ability, array $arguments): mixed => $this->app->make(PbacGate::class)->before($user, $ability, $arguments));
+            Gate::before(static fn (mixed $user, string $ability, array $arguments): mixed => app(PbacGate::class)->before($user, $ability, $arguments));
         }
 
         if ((bool) config('pbac.register_octane_reset_listener', false)) {
@@ -109,13 +109,13 @@ class PbacServiceProvider extends PackageServiceProvider
         /** @var class-string<Model> $permissionModel */
         $permissionModel = (string) config('pbac.models.permission');
 
-        $flush = function (Model $permission) {
-            if ($this->app->resolved(PermissionResolver::class)) {
-                $this->app->make(PermissionResolver::class)->flush();
+        $flush = static function (Model $permission): void {
+            if (app()->resolved(PermissionResolver::class)) {
+                app(PermissionResolver::class)->flush();
             }
             // A hard delete also removes this permission's stored policy links.
-            if (! $permission->exists && $this->app->resolved(PolicyStore::class)) {
-                $this->app->make(PolicyStore::class)->reset();
+            if (! $permission->exists && app()->resolved(PolicyStore::class)) {
+                app(PolicyStore::class)->reset();
             }
         };
 
@@ -151,16 +151,11 @@ class PbacServiceProvider extends PackageServiceProvider
                 continue;
             }
 
-            Event::listen($event, fn (object $event): null => $this->resetScopedState());
+            Event::listen($event, static function (): void {
+                if (app()->resolved('pbac')) {
+                    app(PbacManager::class)->reset();
+                }
+            });
         }
-    }
-
-    private function resetScopedState(): null
-    {
-        if ($this->app->resolved('pbac')) {
-            $this->app->make('pbac')->reset();
-        }
-
-        return null;
     }
 }
