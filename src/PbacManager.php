@@ -6,6 +6,7 @@ namespace KirchDev\Pbac;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PermissionResolver;
 use KirchDev\Pbac\Authorization\PolicyStore;
@@ -16,7 +17,8 @@ use KirchDev\Pbac\Support\ModelIdentifier;
 
 final class PbacManager implements Resettable
 {
-    private ?Model $context = null;
+    /** @var list<Model> */
+    private array $contexts = [];
 
     private ?Decision $lastDecision = null;
 
@@ -32,36 +34,45 @@ final class PbacManager implements Resettable
         return app(PolicyStore::class);
     }
 
-    public function currentContext(): ?Model
+    /** @return list<Model> */
+    public function currentContexts(): array
     {
-        return $this->context;
+        return $this->contexts;
     }
 
-    public function setContext(?Model $context): void
+    /** @param Model|list<Model>|null $context */
+    public function setContext(Model|array|null $context): void
     {
-        if ($context !== null) {
-            ModelIdentifier::fromModel($context);
+        $contexts = [];
+        foreach (is_array($context) ? $context : ($context === null ? [] : [$context]) as $model) {
+            if (! $model instanceof Model) {
+                throw new InvalidArgumentException('Expected models as PBAC contexts.');
+            }
+            $contexts[ModelIdentifier::fromContext($model)->key()] ??= $model;
         }
+        ksort($contexts, SORT_STRING);
 
-        $this->context = $context;
+        $this->contexts = array_values($contexts);
         $this->decisionCache->reset();
     }
 
     /**
      * @template T
      *
+     * @param  Model|list<Model>|null  $context
      * @param  Closure(): T  $callback
      * @return T
      */
-    public function inContext(?Model $context, Closure $callback): mixed
+    public function inContext(Model|array|null $context, Closure $callback): mixed
     {
-        $previous = $this->context;
+        $previous = $this->contexts;
         $this->setContext($context);
 
         try {
             return $callback();
         } finally {
-            $this->setContext($previous);
+            $this->contexts = $previous;
+            $this->decisionCache->reset();
         }
     }
 
@@ -128,7 +139,7 @@ final class PbacManager implements Resettable
 
     public function reset(): void
     {
-        $this->context = null;
+        $this->contexts = [];
         $this->decisionCache->reset();
         $this->permissionResolver->reset();
         $this->policies()->reset();

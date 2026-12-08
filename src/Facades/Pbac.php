@@ -9,9 +9,9 @@ use KirchDev\Pbac\PbacManager;
 
 /**
  * @method static \KirchDev\Pbac\Authorization\PolicyStore policies()
- * @method static \Illuminate\Database\Eloquent\Model|null currentContext()
- * @method static void setContext(?\Illuminate\Database\Eloquent\Model $context)
- * @method static mixed inContext(?\Illuminate\Database\Eloquent\Model $context, \Closure $callback)
+ * @method static list<\Illuminate\Database\Eloquent\Model> currentContexts()
+ * @method static void setContext(\Illuminate\Database\Eloquent\Model|list<\Illuminate\Database\Eloquent\Model>|null $context)
+ * @method static mixed inContext(\Illuminate\Database\Eloquent\Model|list<\Illuminate\Database\Eloquent\Model>|null $context, \Closure $callback)
  * @method static mixed withUnredactedTrace(\Closure $callback)
  * @method static bool isTraceRedacted()
  * @method static \KirchDev\Pbac\Decision\Decision|null lastDecision()

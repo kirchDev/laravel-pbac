@@ -49,4 +49,38 @@ final readonly class ModelIdentifier
 
         return new self($model->getMorphClass(), $key);
     }
+
+    public function key(): string
+    {
+        return self::keyFor($this->type, $this->id);
+    }
+
+    public static function keyFor(string $type, int|string $id): string
+    {
+        return json_encode([$type, (string) $id], JSON_THROW_ON_ERROR);
+    }
+
+    public static function fromContext(Model $context): self
+    {
+        if (! $context->exists) {
+            throw new InvalidArgumentException('Expected a persisted PBAC context model.');
+        }
+
+        return self::fromModel($context);
+    }
+
+    /**
+     * @param  list<Model>  $models
+     * @return array<string, self>
+     */
+    public static function index(array $models): array
+    {
+        $identifiers = [];
+        foreach ($models as $model) {
+            $identifier = self::fromContext($model);
+            $identifiers[$identifier->key()] = $identifier;
+        }
+
+        return $identifiers;
+    }
 }

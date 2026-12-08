@@ -165,8 +165,8 @@ it('passes guest and original Gate arguments including class-only targets', func
     expect(Gate::forUser(null)->allows('create', [Project::class, 'draft']))->toBeTrue()
         ->and(Gate::forUser(null)->allows('create', [$record, 42]))->toBeTrue()
         ->and($seen)->toBe([
-            [null, 'create', $context, null, [Project::class, 'draft']],
-            [null, 'create', $context, $record, [$record, 42]],
+            [null, 'create', [$context], null, [Project::class, 'draft']],
+            [null, 'create', [$context], $record, [$record, 42]],
         ]);
 });
 

@@ -9,10 +9,10 @@ use KirchDev\Pbac\Contracts\PermissionCondition;
 
 final class ProjectEditorCondition implements PermissionCondition
 {
-    public function allows(Model $user, Model $permission, ?Model $context, Model $record): bool
+    public function allows(Model $user, Model $permission, array $contexts, Model $record): bool
     {
         return $user instanceof User && $permission->getAttribute('name') === 'projects.update'
-            && $context instanceof Project && $record instanceof Project
+            && array_any($contexts, static fn (Model $context): bool => $context instanceof Project) && $record instanceof Project
             && $user->getAttribute('name') === $record->getAttribute('name');
     }
 }

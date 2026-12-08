@@ -257,7 +257,13 @@ trait HasRoles
             return null;
         }
 
-        $context ??= app(PbacManager::class)->currentContext();
+        if ($context === null) {
+            $contexts = app(PbacManager::class)->currentContexts();
+            if (count($contexts) > 1) {
+                throw new InvalidArgumentException('Multiple active contexts. Pass a context or global: true.');
+            }
+            $context = $contexts[0] ?? null;
+        }
         if ($context === null) {
             throw new InvalidArgumentException('No active context. Pass a context or global: true.');
         }

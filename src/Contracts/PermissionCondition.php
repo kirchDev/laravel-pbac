@@ -8,5 +8,6 @@ use Illuminate\Database\Eloquent\Model;
 
 interface PermissionCondition
 {
-    public function allows(Model $user, Model $permission, ?Model $context, Model $record): bool;
+    /** @param list<Model> $contexts */
+    public function allows(Model $user, Model $permission, array $contexts, Model $record): bool;
 }

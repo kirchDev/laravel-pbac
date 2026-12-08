@@ -12,8 +12,8 @@ A Composer **library**, not an app: policy-based access control for Laravel 13 o
 ## Architecture
 
 - `src/PbacServiceProvider.php` wires everything: `scoped` bindings, the `Gate::before` hook into `PbacGate`, the Octane reset listeners (`pbac.register_octane_reset_listener`).
-- A check runs `PbacGate` → `Authorizer` (`PbacAuthorizer`) → `DecisionCache`, keyed on actor + ability + effective context type and id + target → `RolePermissionQuery::actorHasPermission()`, the single source of truth.
-- `PbacManager` holds the active context. Targets can expose their owner through `Contracts\HasPbacContext`.
+- A check runs `PbacGate` → `Authorizer` (`PbacAuthorizer`) → policy evaluation → `DecisionCache`, keyed on actor + ability + effective context identities + target → `RolePermissionQuery::actorHasPermission()`.
+- `PbacManager` holds a deduplicated list of active contexts. Targets can expose their owning contexts through `Contracts\HasPbacContext`. Role grants and scoped policy allowances use the intersection when a target declares scopes. Scoped policy denials also apply to active-only and target-only contexts.
 - Resolve models through `config('pbac.models.*')`, never by class name.
 - Each role is global or belongs to one exact persisted context. Store its morph type and ID together on `roles`. Resolve assignment scope through the role. The optional 0.7 conversion preserves role IDs, grants and assignments.
 - `HasRoles` stays agnostic to int/uuid/ulid keys: read `pbac.column_names.*` and `pbac.keys.*`.

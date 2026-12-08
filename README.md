@@ -104,14 +104,17 @@ $roles::findOrCreate('editor', $project)->givePermissionTo('posts.update');
 $user->assignRole('editor', context: $project);
 
 Pbac::inContext($project, fn () => $user->can('posts.update', $post));
+Pbac::inContext([$team, $organisation], fn () => $user->can('posts.update', $post));
 Pbac::setContext($project); // until the context changes or the request ends
 $user->syncRoles(['editor']); // replaces assignments in this project
 Pbac::setContext(null);
 ```
 
-Global roles contribute in every context. Use `global: true` to assign, remove or sync them. A context-specific operation looks up the role by name within that exact context. A mutation without a supplied or active context requires the global flag. Entering and leaving `inContext()` resets the decision cache and restores the previous context even when a callback throws.
+An authorization check can use a role from any active context. Global roles count in every check. Pass a model, a list of models, or `null` to `inContext()` or `setContext()`. `Pbac::currentContexts()` returns the active models in a consistent order with duplicates removed. Entering and leaving `inContext()` resets the decision cache and restores the previous set even when a callback throws.
 
-A target model can implement `KirchDev\Pbac\Contracts\HasPbacContext` and return its owning model from `pbacContext(): ?Model`. When its owner differs from the active context, only global roles count. Models without this contract accept grants from the active context.
+Role assignment, removal, syncing and `hasRole()` use one scope. When multiple contexts are active, pass `context: $project` to select a scope explicitly or `global: true` to select global roles. Omitting both in that case makes a mutation throw and `hasRole()` return false.
+
+A target model can implement `KirchDev\Pbac\Contracts\HasPbacContext` and return its owning models from `pbacContext(): Model|array|null`. Only roles in the intersection of the active and record contexts can grant scoped access. Returning `null` or an empty list leaves global grants available. Models without the interface accept grants from any active context.
 
 ### Conditional permissions
 
@@ -126,7 +129,7 @@ use KirchDev\Pbac\Contracts\PermissionCondition;
 
 final class OwnsRecord implements PermissionCondition
 {
-    public function allows(Model $user, Model $permission, ?Model $context, Model $record): bool
+    public function allows(Model $user, Model $permission, array $contexts, Model $record): bool
     {
         return $record instanceof Post && $record->author()->is($user);
     }
@@ -143,7 +146,7 @@ $editor->givePermissionTo('posts.update', when: 'owns-record');
 $user->can('posts.update', $post);
 ```
 
-Each matching role can grant access independently. A missing record, unavailable condition or exception makes that grant inapplicable. Checks involving conditions use the current actor, active context and record each time. `permissionNames()` reports role grants that apply without a record.
+Each matching role can grant access independently. A missing record, unavailable condition or exception makes that grant inapplicable. Conditions receive the full active context list, including contexts outside the record's scopes. `permissionNames()` reports role grants that apply without a record across all active contexts and globally.
 
 Use `givePermissionTo()` and `revokePermissionTo()`, or `attach()`, `sync()`, `toggle()` and `detach()` on `Role::permissions()` or `Permission::roles()`. Repeating the same grant and condition leaves it unchanged. To change a grant’s role, permission, target or condition, revoke the original grant and grant it again. Other custom pivot attributes can be updated through the relationship.
 
@@ -153,7 +156,7 @@ Direct pivot-model changes (including `increment()` and `saveOrIgnore()`) and ob
 
 ### Policies independent of roles
 
-An application policy implements `KirchDev\Pbac\Contracts\AccessPolicy`. Return `false` to deny, `true` to allow, or `null` to leave the decision to other policies and role grants. The actor is null for guests. The final parameter carries the original Gate arguments, including a class name for a check such as `Gate::allows('create', Project::class)`.
+An application policy implements `KirchDev\Pbac\Contracts\AccessPolicy`. Return `false` to deny, `true` to allow, or `null` to leave the decision to other policies and role grants. The actor is null for guests. Policies receive the full active context list. The final parameter carries the original Gate arguments, including a class name for a check such as `Gate::allows('create', Project::class)`.
 
 ```php
 namespace App\Authorization;
@@ -163,7 +166,7 @@ use KirchDev\Pbac\Contracts\AccessPolicy;
 
 final class ArchivedProject implements AccessPolicy
 {
-    public function decide(mixed $user, string $permission, ?Model $context, ?Model $record, array $arguments): ?bool
+    public function decide(mixed $user, string $permission, array $contexts, ?Model $record, array $arguments): ?bool
     {
         return false; // The stored entry scopes this deny to an archived project and its write permissions.
     }
@@ -195,7 +198,7 @@ Extend `KirchDev\Pbac\Models\Permission` when defining a custom permission model
 
 Any matching denial takes precedence, including for administrators. A failure loading or running an applicable policy counts as a denial. A policy can grant a database permission to a guest or an Eloquent model, including a model with no roles. For an unknown ability, only denials from all-permission entries apply. The configured Laravel fallback handles the rest. With `manage_existing_permissions_only` disabled, an unknown ability stays denied.
 
-A scoped denial applies when its context is active, when the record belongs to that context through `HasPbacContext`, or when the record is the context itself. A scoped allowance requires the matching active context and cannot grant access to another context’s records. Context type and ID are case-sensitive. `permissionNames()` lists role grants only. A policy can deny a listed permission or allow a permission absent from the list.
+A scoped denial applies when its context is active, when the record belongs to that context through `HasPbacContext`, or when the record is the context itself. A scoped allowance requires an active context. When a record implements `HasPbacContext`, it must also name that context. If a record without the interface shares the policy context's morph type, it must be that context. Context type and ID are case-sensitive. A policy can deny a permission listed by `permissionNames()` or allow one absent from the list. The decision trace records the scope of the policy that granted access.
 
 Use `php artisan pbac:policy` to list entry IDs. Pass `--enable=ID` or `--disable=ID` to switch an entry, or `--delete=ID` to delete it and its permission links. Deletion asks for confirmation. Use `--force` in scripts. Each action works even if the policy class is missing. In PHP, use `Pbac::policies()->setEnabled($id, $enabled)` or `Pbac::policies()->delete($id)`.
 
@@ -217,7 +220,7 @@ $team->assignRole($editor, context: $project, onlyForRole: $lead);
 Pbac::inContext($project, fn () => $user->can('projects.edit'));
 ```
 
-All direct members inherit `viewer`. Only direct leads inherit this `editor` assignment. Inheritance stops after one level and applies only to roles held in a context. The decision trace records the granting role and its holder.
+All direct members inherit `viewer`. Only direct leads inherit this `editor` assignment. Inheritance stops after one level and applies only to roles held in a context. The decision trace records the granting role, its scope and its holder.
 
 A role can have several assignments in one context. Pass `onlyForRole` to remove one restriction. Omitting it from `removeRole()` removes every assignment of that role in the selected context. To replace the complete set, pass plain roles and restricted entries to `syncRoles()`:
 

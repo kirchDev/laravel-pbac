@@ -19,14 +19,16 @@ native `Gate` integration and a request-scoped decision cache. Everything is con
   PBAC answers via a `Gate::before` hook. Never read `model_has_roles` / `role_has_permissions`
   directly to decide access. Use `permissionNames()` to report role grants.
 - Registered access policies run on every check, including for guests. A denial takes priority over
-  any policy allowance or role grant. For an ability without a `Permission` row, only denials from
+  any policy allowance or role grant, including denials scoped to a context that is only active
+  or only named by the record. For an ability without a `Permission` row, only denials from
   all-permission entries apply. If none denies, Laravel handles the unknown ability when both
   `manage_existing_permissions_only` and `fallback_to_laravel_gates` are enabled.
 
 ## Model contexts
-- Use `Pbac::inContext($project, fn () => $user->can('posts.update', $post))` for one block, or `Pbac::setContext($project)` for the request. Each change resets the decision cache.
-- Create scoped roles with the persisted context model, for example `$roleModel::findOrCreate('editor', $project)`. Pass that context when assigning the role, or make it active. Pass `global: true` to mutate global assignments.
-- Implement `KirchDev\Pbac\Contracts\HasPbacContext` on records that have an owning context. Return that model from `pbacContext()`.
+- Use `Pbac::inContext([$team, $project], fn () => $user->can('posts.update', $post))` for one block. Both `inContext()` and `setContext()` accept a model, a list of models or `null`. Each change resets the decision cache.
+- Create scoped roles with the persisted context model, for example `$roleModel::findOrCreate('editor', $project)`. When several contexts are active, pass one explicitly for changes to assignments and for `hasRole()`. Pass `global: true` to select global roles.
+- Implement `KirchDev\Pbac\Contracts\HasPbacContext` on records that have owning contexts. Return one model or a list from `pbacContext()`. Scoped role grants and policy allowances require a matching active and record context. An empty list or `null` leaves global grants available.
+- Conditions and policies receive the full active context list. `Pbac::currentContexts()` returns that list and `permissionNames()` reports untargeted role grants across active contexts and globally.
 
 ## Extending it
 - Resolve the models through `config('pbac.models.role')`, `...permission`, `...role_assignment`,

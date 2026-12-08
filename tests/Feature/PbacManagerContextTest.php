@@ -14,9 +14,9 @@ it('restores nested scoped and global contexts even when a callback throws', fun
 
     try {
         Pbac::inContext($inner, function () use ($inner) {
-            expect(Pbac::currentContext())->toBe($inner);
+            expect(Pbac::currentContexts())->toBe([$inner]);
             Pbac::inContext(null, function () {
-                expect(Pbac::currentContext())->toBeNull();
+                expect(Pbac::currentContexts())->toBe([]);
                 throw new RuntimeException('inside');
             });
         });
@@ -24,7 +24,7 @@ it('restores nested scoped and global contexts even when a callback throws', fun
         expect($exception->getMessage())->toBe('inside');
     }
 
-    expect(Pbac::currentContext())->toBe($outer);
+    expect(Pbac::currentContexts())->toBe([$outer]);
 });
 
 it('resets the decision cache when entering and exiting the scope', function () {

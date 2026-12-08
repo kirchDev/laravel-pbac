@@ -8,5 +8,6 @@ use Illuminate\Database\Eloquent\Model;
 
 interface HasPbacContext
 {
-    public function pbacContext(): ?Model;
+    /** @return Model|list<Model>|null */
+    public function pbacContext(): Model|array|null;
 }

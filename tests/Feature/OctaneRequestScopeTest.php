@@ -48,7 +48,7 @@ it('uses the active Octane request for Gate checks, policy edits and permission 
         expect($gate->allows('renamed'))->toBeFalse();
     });
 
-    inOctaneRequest(fn () => expect(Pbac::currentContext())->toBeNull()->and(Pbac::lastDecision())->toBeNull());
+    inOctaneRequest(fn () => expect(Pbac::currentContexts())->toBe([])->and(Pbac::lastDecision())->toBeNull());
 });
 
 it('starts consecutive Octane requests with fresh context, role decisions and stored policies', function () {
@@ -67,7 +67,7 @@ it('starts consecutive Octane requests with fresh context, role decisions and st
     DB::table('policies')->where('id', $policy)->update(['enabled' => false]);
 
     inOctaneRequest(function () use ($actor) {
-        expect(Pbac::currentContext())->toBeNull()->and(Pbac::lastDecision())->toBeNull()
+        expect(Pbac::currentContexts())->toBe([])->and(Pbac::lastDecision())->toBeNull()
             ->and($actor->can('edit'))->toBeFalse()->and(Gate::forUser(null)->allows('read'))->toBeFalse();
     });
 });

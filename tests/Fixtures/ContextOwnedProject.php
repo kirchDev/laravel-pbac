@@ -11,9 +11,10 @@ final class ContextOwnedProject extends Model implements HasPbacContext
 {
     protected $table = 'projects';
 
-    public ?Model $ownerContext = null;
+    /** @var Model|list<Model>|null */
+    public Model|array|null $ownerContext = null;
 
-    public function pbacContext(): ?Model
+    public function pbacContext(): Model|array|null
     {
         return $this->ownerContext;
     }

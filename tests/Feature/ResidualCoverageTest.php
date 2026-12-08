@@ -29,12 +29,12 @@ it('clears state through PbacManager::reset', function () {
     $user->can('posts.view');
 
     expect(Pbac::lastDecision())->not->toBeNull()
-        ->and(Pbac::currentContext()?->getKey())->toBe(99);
+        ->and(Pbac::currentContexts()[0]->getKey())->toBe(99);
 
     Pbac::reset();
 
     expect(Pbac::lastDecision())->toBeNull()
-        ->and(Pbac::currentContext())->toBeNull();
+        ->and(Pbac::currentContexts())->toBe([]);
 });
 
 it('lets PermissionResolver::forget drop a single entry', function () {
@@ -106,5 +106,5 @@ it('triggers the Octane reset listener flow when an event fires', function () {
     expect($user->can('old-name'))->toBeFalse()->and($user->can('new-name'))->toBeTrue();
     Pbac::setContext(projectContext(7));
     event((new ReflectionClass(RequestTerminated::class))->newInstanceWithoutConstructor());
-    expect(Pbac::currentContext())->toBeNull();
+    expect(Pbac::currentContexts())->toBe([]);
 });
