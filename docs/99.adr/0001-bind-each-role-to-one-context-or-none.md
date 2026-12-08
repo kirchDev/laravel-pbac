@@ -5,8 +5,6 @@ status: accepted
 date: 2026-12-08
 ---
 
-# ADR-0001 — Bind each role to one context or none
-
 ## Context
 
 Applications limit roles to organisations, teams or projects. Two places can

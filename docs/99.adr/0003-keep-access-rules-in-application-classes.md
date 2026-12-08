@@ -5,8 +5,6 @@ status: accepted
 date: 2026-12-08
 ---
 
-# ADR-0003 — Keep access rules in application classes
-
 ## Context
 
 Roles alone cannot express rules such as "only your own posts" or "nobody may

@@ -5,8 +5,6 @@ status: accepted
 date: 2026-12-08
 ---
 
-# ADR-0005 — Treat the database schema as a shared contract
-
 ## Context
 
 The package has implementations for PHP, Go and Rust. Services written in

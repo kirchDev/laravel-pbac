@@ -1,18 +1,19 @@
 ---
-title: Documentation
-description: Guides for kirchdev/laravel-pbac that go beyond the README — starting with the migration path from spatie/laravel-permission.
+title: laravel-pbac documentation
+description: Roles, permissions, contexts, conditions and policies for Laravel, checked through the Gate you already use.
+icon: lucide:book-open-text
 navigation: false
+editions:
+  go: guides
+  rust: guides
 ---
 
-These pages carry what the README cannot hold on one screen.
+laravel-pbac decides who may do what in a Laravel application. Roles can belong to
+an organisation, a team or any other model, and every check runs through Laravel's
+own `Gate`.
 
 ::page-cards
 ::
 
-Installation, the quick start and how model context scoping, the decision cache
-and the decision trace work are in the
-[README](https://github.com/kirchDev/laravel-pbac#readme). Every configuration
-key is documented inline in
-[`config/pbac.php`](https://github.com/kirchDev/laravel-pbac/blob/main/config/pbac.php),
-and contributing lives in
-[`CONTRIBUTING.md`](https://github.com/kirchDev/laravel-pbac/blob/main/CONTRIBUTING.md).
+New here? Start with the [first check](/getting-started/first-check), then look at
+the [example with organisations, teams and repositories](/guides/organisations-teams-and-repositories).

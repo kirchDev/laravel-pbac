@@ -5,8 +5,6 @@ status: accepted
 date: 2026-12-08
 ---
 
-# ADR-0004 — Remember authorization data for one request only
-
 ## Context
 
 A page can run hundreds of checks, so reading roles and policies every time is

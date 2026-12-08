@@ -5,8 +5,6 @@ status: accepted
 date: 2026-12-08
 ---
 
-# ADR-0002 — Let the application name the contexts of a check
-
 ## Context
 
 A record can belong to a team and to the organisation around it, and roles from
