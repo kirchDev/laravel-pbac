@@ -13,9 +13,6 @@ use Illuminate\Support\ServiceProvider;
 use KirchDev\Pbac\PbacServiceProvider;
 use KirchDev\Pbac\Tests\Fixtures\Project;
 
-/**
- * The directory the package keeps its own migrations in.
- */
 function packageMigrationPath(): string
 {
     $path = __DIR__.'/../../database/migrations';

@@ -52,9 +52,6 @@ final class PermissionResolver implements Resettable
         return $permission;
     }
 
-    /**
-     * Forget a single ability's cached entry.
-     */
     public function forget(string $ability): void
     {
         foreach ($this->resolved as $connection => $entries) {

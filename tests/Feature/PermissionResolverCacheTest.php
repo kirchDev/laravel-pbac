@@ -67,7 +67,6 @@ it('invalidates the cache when a permission is deleted mid-request', function ()
 it('runs no queries on a second native-gate fallback within the same request', function () {
     $user = User::query()->create(['name' => 'Native', 'email' => 'native@example.com']);
 
-    // Force into the manage_existing_permissions_only=true flow.
     config()->set('pbac.gate.manage_existing_permissions_only', true);
 
     $user->can('not.managed.anywhere'); // primes negative cache + decision cache
