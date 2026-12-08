@@ -48,13 +48,14 @@ final class RolePermissionQuery
 
     private function conditionAllows(string $name, Model $actor, Model $permission, ?Model $record): bool
     {
-        $class = PermissionConditions::registeredClass($name);
-        if ($record === null || $class === null) {
+        if ($record === null) {
             return false;
         }
 
         try {
-            return app($class)->allows($actor, $permission, $this->manager->currentContext(), $record);
+            $class = PermissionConditions::registeredClass($name);
+
+            return $class !== null && app($class)->allows($actor, $permission, $this->manager->currentContext(), $record);
         } catch (Throwable) {
             return false;
         }

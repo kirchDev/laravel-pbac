@@ -108,11 +108,16 @@ class Role extends Model
         PermissionConditions::assertRegistered($when);
         $identifier = $target === null ? null : ModelIdentifier::fromModel($target);
         $permission = $this->resolvePermission($permission);
-        $this->permissions()->attach($permission, [
+        $relation = $this->permissions();
+        $relation->newPivot()->forceFill([
+            $relation->getForeignPivotKeyName() => $relation->getParent()->getAttribute($relation->getParentKeyName()),
+            $relation->getRelatedPivotKeyName() => $permission->getAttribute($relation->getRelatedKeyName()),
             'target_type' => $identifier?->type,
             config('pbac.column_names.target_morph_key', 'target_id') => $identifier?->id,
             'condition' => $when,
-        ]);
+        ])->save();
+        $this->resetPbacDecisionCache();
+        $relation->touchIfTouching();
 
         return $this;
     }

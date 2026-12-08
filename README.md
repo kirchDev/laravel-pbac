@@ -298,7 +298,7 @@ Bulk deletes, quiet deletes and raw SQL bypass Eloquent’s deletion callbacks. 
 | `column_names.*`                 | Pivot and morph key column names (handy for UUID setups).                                        |
 | `gate.fallback_to_laravel_gates` | Whether unmatched abilities fall back to native Laravel gates.                                   |
 | `trace.enabled`                  | Capture per-decision explanations. Redacted in prod by default.                                  |
-| `cache.*`                        | Reserved — decisions are always cached per request, and no code reads these keys yet.            |
+| `cache.*`                        | Reserved. Direct, unconditional decisions use the request cache. Conditions run on every check.  |
 | `register_octane_reset_listener` | Reset scoped state at Octane worker boundaries.                                                  |
 
 ## 🔁 Migrating from `spatie/laravel-permission`

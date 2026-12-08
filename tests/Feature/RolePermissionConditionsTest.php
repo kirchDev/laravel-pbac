@@ -5,6 +5,7 @@ declare(strict_types=1);
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
+use KirchDev\Pbac\Tests\Fixtures\GuardedRolePermission;
 use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\ProjectEditorCondition;
 use KirchDev\Pbac\Tests\Fixtures\Team;
@@ -13,7 +14,7 @@ use KirchDev\Pbac\Tests\Fixtures\User;
 it('evaluates a conditional grant against the current actor, permission, context and record on every check', function () {
     config(['pbac.conditions' => ['project-editor' => ProjectEditorCondition::class]]);
     $user = User::create(['name' => 'Alice', 'email' => 'alice@example.test']);
-    $context = projectContext(1);
+    $context = Project::create(['name' => 'Workspace']);
     $record = Project::create(['name' => 'Alice']);
     $role = Role::findOrCreate('editor', Project::class)->givePermissionTo('projects.update', when: 'project-editor');
     $user->assignRole($role, context: $context);
@@ -34,6 +35,36 @@ it('accepts only registered condition classes through the grant API and the role
     expect(fn () => $role->givePermissionTo($permission, when: 'unregistered'))->toThrow(InvalidArgumentException::class)
         ->and(fn () => $role->permissions()->attach($permission, ['condition' => 'invalid']))->toThrow(InvalidArgumentException::class)
         ->and($role->hasPermissionTo($permission))->toBeFalse();
+});
+
+it('preserves the target and condition on grants with a guarded custom pivot', function () {
+    config([
+        'pbac.conditions' => ['project-editor' => ProjectEditorCondition::class],
+        'pbac.models.role_permission' => GuardedRolePermission::class,
+    ]);
+    $role = Role::findOrCreate('editor');
+    $record = Project::create(['name' => 'Alice']);
+    $role->givePermissionTo('projects.update', $record, when: 'project-editor');
+
+    $pivot = $role->permissions()->firstOrFail()->pivot;
+    expect($pivot)->toBeInstanceOf(GuardedRolePermission::class)
+        ->and($pivot->condition)->toBe('project-editor')
+        ->and($pivot->target_type)->toBe($record->getMorphClass())
+        ->and((string) $pivot->target_id)->toBe((string) $record->getKey());
+});
+
+it('invalidates a cached decision when granting with model events muted', function () {
+    config(['pbac.conditions' => ['project-editor' => ProjectEditorCondition::class]]);
+    $user = User::create(['name' => 'Alice', 'email' => 'alice@example.test']);
+    $record = Project::create(['name' => 'Alice']);
+    $permission = Permission::findOrCreate('projects.update');
+    $role = Role::findOrCreate('editor');
+    $user->assignRole($role, global: true);
+    Pbac::setContext($record);
+
+    expect($user->can('projects.update', $record))->toBeFalse();
+    Role::withoutEvents(fn () => $role->givePermissionTo($permission, $record, when: 'project-editor'));
+    expect($user->can('projects.update', $record))->toBeTrue();
 });
 
 it('requires revocation before changing the condition on a grant for the same target', function () {
@@ -73,11 +104,41 @@ it('skips unevaluable grants and uses another role that grants the same permissi
         ->and($user->permissionNames())->toBe(['projects.update']);
 });
 
+it('skips condition lookup without a record and continues when a registered class cannot load', function () {
+    config(['pbac.conditions' => ['project-editor' => ProjectEditorCondition::class]]);
+    $user = User::create(['name' => 'Alice', 'email' => 'alice@example.test']);
+    $record = Project::create(['name' => 'Alice']);
+    $role = Role::findOrCreate('editor')->givePermissionTo('projects.update', when: 'project-editor');
+    $user->assignRole($role, global: true);
+
+    $missing = 'App\\Conditions\\MissingDependency';
+    config(['pbac.conditions.project-editor' => $missing]);
+    $lookups = 0;
+    $loader = static function (string $class) use ($missing, &$lookups): void {
+        if ($class === $missing) {
+            $lookups++;
+            throw new Error('Condition dependency could not be loaded');
+        }
+    };
+    spl_autoload_register($loader, prepend: true);
+    try {
+        expect($user->can('projects.update'))->toBeFalse()
+            ->and($lookups)->toBe(0)
+            ->and($user->can('projects.update', $record))->toBeFalse()
+            ->and($lookups)->toBe(1);
+
+        $user->assignRole(Role::findOrCreate('backup')->givePermissionTo('projects.update'), global: true);
+        expect($user->can('projects.update', $record))->toBeTrue();
+    } finally {
+        spl_autoload_unregister($loader);
+    }
+});
+
 it('checks an inherited conditional grant for the member and tolerates a failing condition', function () {
     config(['pbac.conditions' => ['project-editor' => ProjectEditorCondition::class]]);
     $actor = User::create(['name' => 'Alice', 'email' => 'alice@example.test']);
     $team = Team::create(['name' => 'Engineering']);
-    $context = projectContext(1);
+    $context = Project::create(['name' => 'Workspace']);
     $record = Project::create(['name' => 'Alice']);
     $role = Role::findOrCreate('editor', Project::class)->givePermissionTo('projects.update', $record, when: 'project-editor');
     $member = Role::findOrCreate('member', Team::class);
