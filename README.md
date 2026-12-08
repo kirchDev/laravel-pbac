@@ -197,7 +197,7 @@ Any matching denial takes precedence, including for administrators. A failure lo
 
 A scoped denial applies when its context is active, when the record belongs to that context through `HasPbacContext`, or when the record is the context itself. A scoped allowance requires the matching active context and cannot grant access to another context’s records. Context type and ID are case-sensitive. `permissionNames()` lists role grants only. A policy can deny a listed permission or allow a permission absent from the list.
 
-Use `php artisan pbac:policy` to list entry IDs and `php artisan pbac:policy --disable=ID` to disable a single entry while preserving its settings. Both commands work with a missing or broken policy class. To enable it again, call `Pbac::policies()->setEnabled($id, true)`.
+Use `php artisan pbac:policy` to list entry IDs. Pass `--enable=ID` or `--disable=ID` to switch an entry, or `--delete=ID` to delete it and its permission links. Deletion asks for confirmation. Use `--force` in scripts. Each action works even if the policy class is missing. In PHP, use `Pbac::policies()->setEnabled($id, $enabled)` or `Pbac::policies()->delete($id)`.
 
 Laravel runs `Gate::before` callbacks in registration order. A callback registered earlier can decide before PBAC runs. Code that performs no permission check is outside policy enforcement.
 

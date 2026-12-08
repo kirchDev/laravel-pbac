@@ -161,6 +161,21 @@ final class PolicyStore implements Resettable
         $this->cache->reset();
     }
 
+    public function delete(int|string $id): void
+    {
+        $this->validateId($id);
+        DB::transaction(function () use ($id): void {
+            if ($this->query()->where('id', $id)->delete() === 0) {
+                throw new InvalidArgumentException("Unknown policy entry [{$id}].");
+            }
+            // SQLite connections can have foreign key enforcement disabled.
+            DB::table(config('pbac.table_names.policy_has_permissions', 'policy_has_permissions'))
+                ->where(self::policyPivotKey(), $id)->delete();
+        });
+        $this->reset();
+        $this->cache->reset();
+    }
+
     private function validateId(int|string $id): void
     {
         $valid = match (config('pbac.keys.primary_key_type', 'id')) {

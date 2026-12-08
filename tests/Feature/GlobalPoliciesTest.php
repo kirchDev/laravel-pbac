@@ -51,7 +51,7 @@ it('preserves policy denials for an invalid actor and refuses policy allowances'
     }
 });
 
-it('lists and disables a single policy even when its application class is unavailable', function () {
+it('lists, switches and deletes a single policy even when its application class is unavailable', function () {
     config(['pbac.policies' => ['public-records' => ExampleAccessPolicy::class]]);
     $first = Pbac::policies()->save('public-records', appliesTo: 'all', allPermissions: true);
     $second = Pbac::policies()->save('public-records', appliesTo: 'guests', allPermissions: true);
@@ -63,6 +63,50 @@ it('lists and disables a single policy even when its application class is unavai
     expect((bool) $entries[$first]->enabled)->toBeFalse()
         ->and($entries[$first]->applies_to)->toBe('all')
         ->and((bool) $entries[$second]->enabled)->toBeTrue();
+    $this->artisan('pbac:policy', ['--enable' => $first])->assertSuccessful();
+    expect((bool) Pbac::policies()->entries()->firstWhere('id', $first)->enabled)->toBeTrue();
+
+    $this->artisan('pbac:policy', ['--delete' => $first, '--no-interaction' => true])->assertFailed();
+    $this->artisan('pbac:policy', ['--delete' => $first])
+        ->expectsConfirmation("Delete policy entry [{$first}]?", 'no')->assertFailed();
+    expect(Pbac::policies()->entries())->toHaveCount(2);
+    $this->artisan('pbac:policy', ['--delete' => $first])
+        ->expectsConfirmation("Delete policy entry [{$first}]?", 'yes')->assertSuccessful();
+    $this->artisan('pbac:policy', ['--delete' => $first, '--force' => true])->assertFailed();
+    expect(Pbac::policies()->entries()->pluck('id')->all())->toBe([$second]);
+    $this->artisan('pbac:policy', ['--delete' => $second, '--force' => true, '--no-interaction' => true])->assertSuccessful();
+    expect(Pbac::policies()->entries())->toBeEmpty();
+});
+
+it('rejects conflicting policy actions before changing any entries', function () {
+    config(['pbac.policies' => ['reader' => ExampleAccessPolicy::class]]);
+    $id = Pbac::policies()->save('reader', 'all', allPermissions: true);
+    foreach ([['--enable', '--disable'], ['--enable', '--delete'], ['--disable', '--delete']] as [$first, $second]) {
+        $this->artisan('pbac:policy', [$first => $id, $second => $id, '--force' => true])->assertFailed();
+    }
+    $this->artisan('pbac:policy', ['--disable' => null, '--delete' => $id, '--force' => true])->assertFailed();
+    expect((bool) Pbac::policies()->entries()->sole()->enabled)->toBeTrue();
+});
+
+it('deletes one stored entry and its links immediately and rejects a stale id', function () {
+    config(['pbac.policies' => ['reader' => ExampleAccessPolicy::class]]);
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $read = Permission::findOrCreate('read');
+    $write = Permission::findOrCreate('write');
+    $store = Pbac::policies();
+    $first = $store->save('reader', 'users', permissions: ['read']);
+    $second = $store->save('reader', 'users', permissions: ['write']);
+    expect($user->can('read'))->toBeTrue();
+
+    $store->delete($first);
+
+    expect($user->can('read'))->toBeFalse()
+        ->and($user->can('write'))->toBeTrue()
+        ->and(fn () => $store->delete($first))->toThrow(InvalidArgumentException::class, 'Unknown policy entry')
+        ->and(fn () => $store->delete($second.'invalid'))->toThrow(InvalidArgumentException::class, 'Invalid policy entry ID')
+        ->and($store->entries()->pluck('id')->all())->toBe([$second])
+        ->and(DB::table('policy_has_permissions')->where('permission_id', $read->getKey())->exists())->toBeFalse()
+        ->and(DB::table('policy_has_permissions')->where('permission_id', $write->getKey())->count())->toBe(1);
 });
 
 it('checks policies before a cached role grant and never caches the policy answer', function () {
