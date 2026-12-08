@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.2](https://github.com/kirchDev/laravel-pbac/compare/v0.7.1...v0.7.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* limit role syncing to the selected organisation scope ([8dce4d7](https://github.com/kirchDev/laravel-pbac/commit/8dce4d7887654a565eb885bfc8e5cff87efb0772)), closes [#80](https://github.com/kirchDev/laravel-pbac/issues/80)
+
+
+### Documentation
+
+* link the package's ports to the other Laravel stacks ([0267827](https://github.com/kirchDev/laravel-pbac/commit/0267827785055d72a903f89995b658701f51aa14))
+* name the frameworks Laravel for Go and Laravel for Rust ([#75](https://github.com/kirchDev/laravel-pbac/issues/75)) ([09fe574](https://github.com/kirchDev/laravel-pbac/commit/09fe574785452b22feb36baa18acb9fd7bb3f43b))
+
 ## [0.7.1](https://github.com/kirchDev/laravel-pbac/compare/v0.7.0...v0.7.1) (2026-11-25)
 
 
