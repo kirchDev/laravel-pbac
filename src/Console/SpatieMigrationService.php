@@ -9,6 +9,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
@@ -26,6 +27,17 @@ final class SpatieMigrationService
 
     /** @var array<int|string,array{id:int|string,team:int|string|null}> */
     private array $roleMap = [];
+
+    /** @var array<int|string,string> Global role definitions that also have team memberships. */
+    private array $teamCopies = [];
+
+    /** @var array<int|string,int|string> */
+    private array $teamCopyIds = [];
+
+    /** @var literal-string */
+    private string $sourceNameExpression;
+
+    private ?int $lastAllocatedRoleId = null;
 
     private ?string $teamType = null;
 
@@ -94,16 +106,36 @@ final class SpatieMigrationService
         try {
             $runner(function () use (&$stats): void {
                 $this->roleMap = [];
+                $this->lastAllocatedRoleId = null;
+                if ($this->options->withTeams && $this->options->commit && $this->connection->getDriverName() === 'pgsql') {
+                    // Hold off other inserts until the imported IDs and the allocator agree.
+                    $table = $this->connection->getQueryGrammar()->wrapTable($this->options->targetTables['roles']);
+                    $this->connection->statement("LOCK TABLE {$table} IN SHARE ROW EXCLUSIVE MODE");
+                }
+                $conflicts = [];
+                $collapse = $this->shouldCollapseDirectPermissions();
+                if ($this->options->withTeams || $collapse) {
+                    $this->sourceNameExpression = $this->collatedSourceName();
+                }
                 if ($this->options->withTeams) {
-                    $this->planTeamImport();
+                    $conflicts = $this->planTeamImport();
+                }
+                if ($collapse) {
+                    $conflicts = [...$conflicts, ...$this->directRoleConflicts()];
+                }
+                if ($conflicts !== []) {
+                    throw new RuntimeException('Conflicting roles: '.implode(', ', array_unique($conflicts)));
                 }
                 $stats['permissions'] = $this->migratePermissions();
                 $stats['roles'] = $this->migrateRoles();
                 $stats['role_permissions'] = $this->migrateRolePermissions();
                 $stats['role_assignments'] = $this->migrateRoleAssignments();
 
-                if ($this->shouldCollapseDirectPermissions()) {
+                if ($collapse) {
                     $stats['direct_permissions'] = $this->collapseDirectPermissions();
+                }
+                if ($this->options->withTeams && $this->options->commit && $stats['roles'] + $stats['direct_permissions'] > 0) {
+                    $this->alignPostgresRoleSequence();
                 }
             });
         } catch (Throwable $exception) {
@@ -168,7 +200,8 @@ final class SpatieMigrationService
         $this->applyGuardFilter($query);
 
         $query->orderBy('id')->each(function (object $row) use (&$count): void {
-            $this->connection->table($this->options->targetTables['permissions'])->updateOrInsert(
+            $this->upsertDefinition(
+                'permission',
                 ['name' => $this->prefixAbility($row->name, $row->guard_name ?? null)],
                 $this->withTimestamps([], $row),
             );
@@ -179,7 +212,8 @@ final class SpatieMigrationService
         return $count;
     }
 
-    private function planTeamImport(): void
+    /** @return list<string> */
+    private function planTeamImport(): array
     {
         $model = $this->options->teamModel ?? '';
         $class = Relation::getMorphedModel($model) ?? $model;
@@ -190,32 +224,83 @@ final class SpatieMigrationService
 
         $source = $this->connection->table($this->options->sourceTables['roles']);
         $this->applyGuardFilter($source);
-        $groups = $source->orderBy('id')->get()->groupBy(fn (object $row): string => json_encode(
-            [$this->teamId($row) === null, $this->prefixAbility($row->name, $row->guard_name ?? null)], JSON_THROW_ON_ERROR
-        ));
+        $names = (clone $source)->selectRaw($this->sourceNameExpression.' AS import_name')
+            ->distinct()->pluck('import_name');
+        $teamAssignments = $this->connection->table($this->options->sourceTables['model_has_roles'])
+            ->whereNotNull($this->options->teamColumn)->distinct()->pluck('role_id')->flip();
+        $this->teamCopies = [];
+        $this->teamCopyIds = [];
         $conflicts = [];
-        foreach ($groups as $copies) {
-            $first = $copies->first();
-            $name = $this->prefixAbility($first->name, $first->guard_name ?? null);
-            $type = $this->teamId($first) === null ? null : $this->teamType;
-            if ($copies->count() > 1 && ($type === null || $copies->map(fn (object $row): array => $this->sourceGrantNames($row->id))->uniqueStrict()->count() > 1)) {
-                $conflicts[] = $name;
-            }
-            $target = $this->connection->table($this->options->targetTables['roles']);
-            $byId = (clone $target)->where('id', $first->id)->first(['name', 'context_type']);
-            $byName = $target->where('name', $name)->where('context_type', $type)->value('id');
-            if (($byId !== null && ($byId->name !== $name || $byId->context_type !== $type))
-                || ($byName !== null && (string) $byName !== (string) $first->id)) {
-                $conflicts[] = $name;
-            }
+        foreach ($names as $spelling) {
+            $definitions = (clone $source)->where($this->connection->raw($this->sourceNameExpression), $spelling)
+                ->orderBy('id')->get()->groupBy(fn ($row) => $this->teamId($row) === null ? 'global' : 'typed');
+            foreach ($definitions as $copies) {
+                $first = $copies->first();
+                $name = $this->prefixAbility($first->name, $first->guard_name ?? null);
+                $type = $this->teamId($first) === null ? null : $this->teamType;
+                if ($copies->count() > 1 && ($type === null || $copies->map(fn (object $row): array => $this->sourceGrantNames($row->id))->uniqueStrict()->count() > 1)) {
+                    $conflicts[] = $name;
+                }
+                $target = $this->connection->table($this->options->targetTables['roles']);
+                $byId = (clone $target)->where('id', $first->id)->exists();
+                $byName = $target->where('name', $name)->where('context_type', $type)->value('id');
+                if (($byId || $byName !== null) && (string) $byName !== (string) $first->id) {
+                    $conflicts[] = $name;
+                }
 
-            foreach ($copies as $copy) {
-                $this->roleMap[$copy->id] = ['id' => $first->id, 'team' => $this->teamId($copy)];
+                if ($type === null && $teamAssignments->has($first->id)) {
+                    $this->teamCopies[$first->id] = $name;
+                    $typed = $definitions->get('typed')?->first();
+                    $existing = $this->connection->table($this->options->targetTables['roles'])
+                        ->where('name', $name)->where('context_type', $this->teamType)->value('id');
+                    $grants = $this->sourceGrantNames($first->id);
+                    if (($typed !== null && $grants !== $this->sourceGrantNames($typed->id))
+                        || ($existing !== null && $grants !== $this->targetGrantNames($existing))) {
+                        $conflicts[] = $name;
+                    }
+                }
+
+                foreach ($copies as $copy) {
+                    $this->roleMap[$copy->id] = ['id' => $first->id, 'team' => $this->teamId($copy)];
+                }
             }
         }
-        if ($conflicts !== []) {
-            throw new RuntimeException('Conflicting roles: '.implode(', ', array_unique($conflicts)));
+
+        return $conflicts;
+    }
+
+    /** @return literal-string */
+    private function collatedSourceName(): string
+    {
+        $driver = $this->connection->getDriverName();
+        $name = 'name';
+        if ($this->options->guardPrefix) {
+            $prefixed = in_array($driver, ['mysql', 'mariadb', 'sqlsrv'], true)
+                ? "CONCAT(guard_name, ':', name)"
+                : "guard_name || ':' || name";
+            $name = "CASE WHEN guard_name IS NULL OR guard_name = '' THEN name ELSE {$prefixed} END";
         }
+
+        return "({$name}) COLLATE ".$this->roleNameCollation();
+    }
+
+    /** @return literal-string */
+    private function roleNameCollation(): string
+    {
+        $table = $this->options->targetTables['roles'];
+        $driver = $this->connection->getDriverName();
+        $grammar = $this->connection->getQueryGrammar();
+        if ($driver === 'pgsql') {
+            // regcollation renders the column's exact, SQL-quoted collation identifier.
+            $collation = $this->connection->scalar("SELECT attcollation::regcollation::text FROM pg_attribute WHERE attrelid = ?::regclass AND attname = 'name'", [$grammar->wrapTable($table)]);
+        } else {
+            $column = $this->connection->getSchemaBuilder()->getColumn($table, 'name');
+            $collation = $grammar->wrap($column['collation'] ?? 'binary');
+        }
+
+        // The catalog or query grammar has already quoted this SQL identifier.
+        /** @var literal-string $collation */
+        return $collation;
     }
 
     private function teamId(object $row): int|string|null
@@ -235,14 +320,26 @@ final class SpatieMigrationService
             ->unique()->sort()->values()->all();
     }
 
+    /** @return array<int,string>|null Null marks a target-specific grant. */
+    private function targetGrantNames(int|string $roleId): ?array
+    {
+        $grants = $this->connection->table($this->options->targetTables['role_has_permissions'].' as g')
+            ->join($this->options->targetTables['permissions'].' as p', 'p.id', '=', 'g.'.$this->options->targetColumns['permission_pivot'])
+            ->where('g.'.$this->options->targetColumns['role_pivot'], $roleId);
+        if ((clone $grants)->whereNotNull('g.target_type')->exists()) {
+            return null;
+        }
+
+        return $grants->distinct()->pluck('p.name')->sort()->values()->all();
+    }
+
     private function migrateRoles(): int
     {
         $count = 0;
         $query = $this->connection->table($this->options->sourceTables['roles']);
-        $target = $this->connection->table($this->options->targetTables['roles']);
         $this->applyGuardFilter($query);
 
-        $query->orderBy('id')->each(function (object $row) use (&$count, $target): void {
+        $query->orderBy('id')->each(function (object $row) use (&$count): void {
             $count++;
             $key = ['name' => $this->prefixAbility($row->name, $row->guard_name ?? null), 'context_type' => null];
             $values = $this->withTimestamps([], $row);
@@ -254,22 +351,70 @@ final class SpatieMigrationService
                 $key['context_type'] = $mapping['team'] === null ? null : $this->teamType;
                 $key['id'] = $mapping['id'];
             }
-            (clone $target)->updateOrInsert($key, $values);
+            $id = $this->upsertDefinition('role', $key, $values);
             if (! $this->options->withTeams) {
-                $this->roleMap[$row->id] = ['id' => (clone $target)->where($key)->value('id'), 'team' => null];
+                $this->roleMap[$row->id] = ['id' => $id, 'team' => null];
             }
         });
 
-        if ($this->options->withTeams && $count > 0 && $this->connection->getDriverName() === 'pgsql') {
-            // Explicit source IDs do not advance a PostgreSQL identity sequence.
-            $table = $this->connection->getQueryGrammar()->wrapTable($this->options->targetTables['roles']);
-            $seq = $this->connection->scalar("SELECT pg_get_serial_sequence(?, 'id')", [$table]);
-            if (is_string($seq)) {
-                $this->connection->select('SELECT setval(?::regclass, GREATEST(?, pg_sequence_last_value(?::regclass)), true)', [$seq, $target->max('id'), $seq]);
-            }
+        foreach ($this->teamCopies as $sourceId => $name) {
+            $key = ['name' => $name, 'context_type' => $this->teamType];
+            $this->teamCopyIds[$sourceId] = $this->upsertDefinition('role', $key, []);
         }
 
         return $count;
+    }
+
+    /**
+     * @param  'role'|'permission'  $kind
+     * @param  array<string,mixed>  $key
+     * @param  array<string,mixed>  $values
+     */
+    private function upsertDefinition(string $kind, array $key, array $values): int|string
+    {
+        $table = $this->connection->table($this->options->targetTables[$kind.'s']);
+        (clone $table)->updateOrInsert($key, function (bool $exists) use ($kind, $key, $values, $table): array {
+            if ($exists || isset($key['id'])) {
+                return $values;
+            }
+            $type = config('pbac.keys.primary_key_type', 'id');
+            if ($type === 'uuid' || $type === 'ulid') {
+                /** @var class-string<Model> $class */
+                $class = config('pbac.models.'.$kind);
+                $model = new $class;
+                $model->setUniqueIds();
+                $values['id'] = $model->getKey() ?? ($type === 'uuid' ? (string) Str::uuid7() : (string) Str::ulid());
+            } elseif ($kind === 'role' && $this->options->withTeams) {
+                // A generated role must also avoid IDs of source roles merged out of the destination.
+                $this->lastAllocatedRoleId ??= max((int) $table->max('id'),
+                    (int) $this->connection->table($this->options->sourceTables['roles'])->max('id'));
+                $values['id'] = ++$this->lastAllocatedRoleId;
+            }
+
+            return $values;
+        });
+
+        return $table->where($key)->value('id');
+    }
+
+    private function alignPostgresRoleSequence(): void
+    {
+        if ($this->connection->getDriverName() !== 'pgsql' || config('pbac.keys.primary_key_type', 'id') !== 'id') {
+            return;
+        }
+        $table = $this->options->targetTables['roles'];
+        $quoted = $this->connection->getQueryGrammar()->wrapTable($table);
+        $sequence = $this->connection->scalar("SELECT pg_get_serial_sequence(?, 'id')", [$quoted]);
+        if (! is_string($sequence)) {
+            return;
+        }
+        $highest = (int) $this->connection->table($table)->max('id');
+        $last = $this->connection->scalar('SELECT pg_sequence_last_value(?::regclass)', [$sequence]);
+        if ($last === null || (int) $last < $highest) {
+            // RESTART rolls back with the import, including failures at commit time.
+            $next = $highest + 1;
+            $this->connection->statement("ALTER SEQUENCE {$sequence} RESTART WITH {$next}");
+        }
     }
 
     private function migrateRolePermissions(): int
@@ -286,12 +431,18 @@ final class SpatieMigrationService
                     return;
                 }
 
-                $this->connection->table($this->options->targetTables['role_has_permissions'])->updateOrInsert([
-                    $this->options->targetColumns['role_pivot'] => $roleId,
-                    $this->options->targetColumns['permission_pivot'] => $permissionId,
-                    'target_type' => null,
-                    $this->options->targetColumns['target_morph'] => null,
-                ]);
+                $destinations = [$roleId];
+                if (isset($this->teamCopyIds[$row->role_id])) {
+                    $destinations[] = $this->teamCopyIds[$row->role_id];
+                }
+                foreach ($destinations as $destination) {
+                    $this->connection->table($this->options->targetTables['role_has_permissions'])->updateOrInsert([
+                        $this->options->targetColumns['role_pivot'] => $destination,
+                        $this->options->targetColumns['permission_pivot'] => $permissionId,
+                        'target_type' => null,
+                        $this->options->targetColumns['target_morph'] => null,
+                    ]);
+                }
 
                 $count++;
             });
@@ -314,7 +465,10 @@ final class SpatieMigrationService
 
                 $team = $this->roleMap[$row->role_id]['team'];
                 $assignedTeam = $this->teamId($row);
-                if ($assignedTeam !== null && (string) $assignedTeam !== (string) $team) {
+                if ($team === null && $assignedTeam !== null) {
+                    $team = $assignedTeam;
+                    $roleId = $this->teamCopyIds[$row->role_id];
+                } elseif ($assignedTeam !== null && (string) $assignedTeam !== (string) $team) {
                     throw new RuntimeException("Role [{$row->role_id}] and assignment have different team scopes.");
                 }
                 $this->connection->table($this->options->targetTables['model_has_roles'])->updateOrInsert([
@@ -344,6 +498,67 @@ final class SpatieMigrationService
         return $this->connection->getSchemaBuilder()->hasTable($this->options->sourceTables['model_has_permissions']);
     }
 
+    private function directPermissions(): Builder
+    {
+        $rows = $this->connection->table($this->options->sourceTables['model_has_permissions'].' as m')
+            ->join($this->options->sourceTables['permissions'].' as p', 'p.id', '=', 'm.permission_id');
+        $this->applyGuardFilter($rows);
+
+        return $rows;
+    }
+
+    /** @return list<string> */
+    private function directRoleConflicts(): array
+    {
+        $holders = $this->directPermissions()->distinct()->select(['m.model_type', 'm.model_id'])
+            ->addSelect($this->options->withTeams ? 'm.'.$this->options->teamColumn.' AS team_id' : $this->connection->raw('NULL AS team_id'));
+        $nameExpression = in_array($this->connection->getDriverName(), ['mysql', 'mariadb', 'sqlsrv'], true)
+            ? "CONCAT('user:', model_id, CASE WHEN team_id IS NULL THEN '' ELSE CONCAT(':team:', team_id) END)"
+            : "'user:' || model_id || CASE WHEN team_id IS NULL THEN '' ELSE ':team:' || team_id END";
+        $principals = $this->connection->query()->fromSub($holders, 'holders')->select('holders.*')->selectRaw($nameExpression.' AS role_name');
+        $groupName = 'role_name COLLATE '.$this->roleNameCollation();
+        $conflicts = $this->connection->query()->fromSub(clone $principals, 'principals')
+            ->selectRaw($groupName.' AS name')->groupByRaw($groupName)->havingRaw('COUNT(*) > 1')->pluck('name')->all();
+        $source = $this->connection->table($this->options->sourceTables['roles']);
+        $this->applyGuardFilter($source);
+        foreach ($principals->get() as $principal) {
+            $name = $principal->role_name;
+            $team = $principal->team_id;
+            $type = $team === null ? null : $this->teamType;
+            $definitions = (clone $source)->where($this->connection->raw($this->sourceNameExpression), $name)->get();
+            if ($definitions->contains(fn (object $role): bool => ($this->teamId($role) === null) === ($team === null)
+                || ($team !== null && isset($this->teamCopies[$role->id])))) {
+                $conflicts[] = $name;
+
+                continue;
+            }
+
+            $id = $this->connection->table($this->options->targetTables['roles'])
+                ->where('context_type', $type)->where('name', $name)->value('id');
+            if ($id === null) {
+                continue;
+            }
+            $model = $this->options->targetColumns['model_morph'];
+            $members = $this->connection->table($this->options->targetTables['model_has_roles'])
+                ->where($this->options->targetColumns['role_pivot'], $id);
+            $owner = ['model_type' => $principal->model_type, $model => $principal->model_id, 'context_type' => $type, 'context_id' => $team];
+            if ($members->count() !== 1 || ! $members->where($owner)->exists()) {
+                $conflicts[] = $name;
+
+                continue;
+            }
+            $expected = $this->directPermissions()->where('m.model_type', $principal->model_type)->where('m.model_id', $principal->model_id)
+                ->when($this->options->withTeams, fn ($rows) => $rows->where('m.'.$this->options->teamColumn, $team))
+                ->get(['p.name', 'p.guard_name'])->map(fn ($permission) => $this->prefixAbility($permission->name, $permission->guard_name))->all();
+            $existing = $this->targetGrantNames($id);
+            if ($existing === null || array_diff($existing, $expected) !== []) {
+                $conflicts[] = $name;
+            }
+        }
+
+        return array_values($conflicts);
+    }
+
     private function collapseDirectPermissions(): int
     {
         $count = 0;
@@ -352,8 +567,8 @@ final class SpatieMigrationService
         $modelMorph = $this->options->targetColumns['model_morph'];
         $targetMorph = $this->options->targetColumns['target_morph'];
 
-        $this->connection->table($this->options->sourceTables['model_has_permissions'])
-            ->orderBy('model_id')
+        $this->directPermissions()->select('m.*')
+            ->orderBy('m.model_id')
             ->each(function (object $row) use (&$count, $rolePivot, $permissionPivot, $modelMorph, $targetMorph): void {
                 $permissionId = $this->resolveTargetPermissionId($row->permission_id);
 
@@ -367,18 +582,7 @@ final class SpatieMigrationService
                 $unique = ['name' => $roleName, 'context_type' => $type];
 
                 $now = $this->connection->raw('CURRENT_TIMESTAMP');
-                $this->connection->table($this->options->targetTables['roles'])->updateOrInsert(
-                    $unique,
-                    ['created_at' => $now, 'updated_at' => $now],
-                );
-
-                $roleId = $this->connection->table($this->options->targetTables['roles'])
-                    ->where($unique)
-                    ->value('id');
-
-                if ($roleId === null) {
-                    return;
-                }
+                $roleId = $this->upsertDefinition('role', $unique, ['created_at' => $now, 'updated_at' => $now]);
 
                 $this->connection->table($this->options->targetTables['role_has_permissions'])->updateOrInsert([
                     $rolePivot => $roleId,

@@ -27,18 +27,19 @@ return new class extends Migration
             }
         }
         $hasScope = Schema::hasColumn($roles, $this->legacyScopeColumn);
-        $scoped = $hasScope ? DB::table($roles)->whereNotNull($this->legacyScopeColumn)->orderBy('id')->get() : collect();
-        if ($scoped->isNotEmpty() && ! is_subclass_of($this->legacyContextModel ?? '', Model::class)) {
+        $scoped = DB::table($roles)->whereNotNull($this->legacyScopeColumn);
+        $groups = $hasScope ? (clone $scoped)->select('name')->distinct()->pluck('name')
+            ->map(fn ($name) => (clone $scoped)->where('name', $name)->orderBy('id')->get()) : collect();
+        if ($groups->isNotEmpty() && ! is_subclass_of($this->legacyContextModel ?? '', Model::class)) {
             throw new RuntimeException('Set legacyContextModel to the organisation model in the published migration.');
         }
 
         $conflicts = DB::table($roles)->when($hasScope, fn ($q) => $q->whereNull($this->legacyScopeColumn))
             ->when(Schema::hasColumn($roles, 'context_type'), fn ($q) => $q->whereNull('context_type'))
             ->groupBy('name')->havingRaw('COUNT(*) > 1')->pluck('name')->all();
-        $groups = $scoped->groupBy('name');
-        foreach ($groups as $name => $copies) {
+        foreach ($groups as $copies) {
             if ($copies->count() > 1 && $copies->map(fn ($copy) => $this->grants($role, $copy->id))->uniqueStrict()->count() > 1) {
-                $conflicts[] = $name;
+                $conflicts[] = $copies->first()->name;
             }
         }
         if ($conflicts !== []) {
@@ -62,7 +63,7 @@ return new class extends Migration
             });
         }
 
-        if ($scoped->isNotEmpty() && $this->legacyContextModel !== null) {
+        if ($groups->isNotEmpty() && $this->legacyContextModel !== null) {
             $type = (new $this->legacyContextModel)->getMorphClass();
             DB::transaction(function () use ($groups, $roles, $assignments, $role, $type): void {
                 foreach ($groups as $copies) {
@@ -124,10 +125,8 @@ return new class extends Migration
     private function installIndexes(string $table, array $keys, string $typed, string $global, bool $hasId = false): void
     {
         if (! Schema::hasIndex($table, $typed)) {
-            $columns = [...$keys, 'context_type'];
-            if ($hasId) {
-                $columns[] = 'context_id';
-            }
+            // The role ID already fixes the assignment's context type.
+            $columns = [...$keys, $hasId ? 'context_id' : 'context_type'];
             Schema::table($table, fn (Blueprint $blueprint) => $blueprint->unique($columns, $typed));
         }
         if (Schema::hasIndex($table, $global)) {

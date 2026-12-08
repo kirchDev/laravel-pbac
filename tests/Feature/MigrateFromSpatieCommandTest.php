@@ -6,8 +6,13 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use KirchDev\Pbac\Console\MigrateFromSpatieCommand;
 use KirchDev\Pbac\Tests\Fixtures\Project;
+use KirchDev\Pbac\Tests\Fixtures\UlidPermission;
+use KirchDev\Pbac\Tests\Fixtures\UlidRole;
+use KirchDev\Pbac\Tests\Fixtures\UuidPermission;
+use KirchDev\Pbac\Tests\Fixtures\UuidRole;
 
 beforeEach(function () {
     // Move the PBAC tables aside so the source defaults (`roles`, `permissions`, …) are free for Spatie fixtures.
@@ -36,10 +41,21 @@ beforeEach(function () {
     createSpatieFixtureTables();
 });
 
-function createSpatieFixtureTables(): void
+function createSpatieFixtureTables(string $keyType = 'id'): void
 {
-    Schema::create('permissions', function (Blueprint $table) {
-        $table->id();
+    $addKey = function (Blueprint $table, string $column) use ($keyType): void {
+        if ($keyType === 'id') {
+            $column === 'id' ? $table->id() : $table->unsignedBigInteger($column);
+
+            return;
+        }
+        $definition = $keyType === 'uuid' ? $table->uuid($column) : $table->ulid($column);
+        if ($column === 'id') {
+            $definition->primary();
+        }
+    };
+    Schema::create('permissions', function (Blueprint $table) use ($addKey) {
+        $addKey($table, 'id');
         $table->string('name');
         $table->string('guard_name');
         $table->timestamps();
@@ -47,8 +63,8 @@ function createSpatieFixtureTables(): void
         $table->unique(['name', 'guard_name']);
     });
 
-    Schema::create('roles', function (Blueprint $table) {
-        $table->id();
+    Schema::create('roles', function (Blueprint $table) use ($addKey) {
+        $addKey($table, 'id');
         $table->unsignedBigInteger('team_id')->nullable()->index();
         $table->string('name');
         $table->string('guard_name');
@@ -57,9 +73,9 @@ function createSpatieFixtureTables(): void
         $table->unique(['team_id', 'name', 'guard_name']);
     });
 
-    Schema::create('role_has_permissions', function (Blueprint $table) {
-        $table->unsignedBigInteger('permission_id');
-        $table->unsignedBigInteger('role_id');
+    Schema::create('role_has_permissions', function (Blueprint $table) use ($addKey) {
+        $addKey($table, 'permission_id');
+        $addKey($table, 'role_id');
 
         $table->primary(['permission_id', 'role_id']);
     });
@@ -68,8 +84,8 @@ function createSpatieFixtureTables(): void
     // primary key. We drop that here because PostgreSQL refuses NULL in PK columns
     // while SQLite tolerates it. The migration logic under test is agnostic to the
     // source-side primary-key shape — only column presence/values matter.
-    Schema::create('model_has_roles', function (Blueprint $table) {
-        $table->unsignedBigInteger('role_id');
+    Schema::create('model_has_roles', function (Blueprint $table) use ($addKey) {
+        $addKey($table, 'role_id');
         $table->unsignedBigInteger('team_id')->nullable()->index();
         $table->string('model_type');
         $table->unsignedBigInteger('model_id');
@@ -78,8 +94,8 @@ function createSpatieFixtureTables(): void
         $table->unique(['team_id', 'role_id', 'model_id', 'model_type']);
     });
 
-    Schema::create('model_has_permissions', function (Blueprint $table) {
-        $table->unsignedBigInteger('permission_id');
+    Schema::create('model_has_permissions', function (Blueprint $table) use ($addKey) {
+        $addKey($table, 'permission_id');
         $table->unsignedBigInteger('team_id')->nullable()->index();
         $table->string('model_type');
         $table->unsignedBigInteger('model_id');
@@ -243,4 +259,124 @@ it('reports conflicting imported team roles before writing any target rows', fun
 
 it('requires a team model for a team import', function () {
     $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true])->expectsOutputToContain('--team-model')->assertFailed();
+});
+
+it('imports a team membership of a global definition without changing its reach', function () {
+    seedSpatieFixture();
+    DB::table('model_has_roles')->insert(['role_id' => 1, 'team_id' => 7, 'model_type' => 'App\\Models\\User', 'model_id' => 99]);
+
+    $options = ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true];
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+
+    $typed = DB::table('pbac_roles')->where('name', 'admin')->where('context_type', Project::class)->sole();
+    expect($typed->id)->not->toBe(1)
+        ->and(DB::table('pbac_model_has_roles')->where('model_id', 99)->pluck('role_id', 'context_id')->all())->toBe([7 => $typed->id])
+        ->and(DB::table('pbac_model_has_roles')->where('role_id', 1)->whereNull('context_id')->pluck('model_id')->all())->toBe([10])
+        ->and(DB::table('pbac_role_has_permissions')->where('role_id', $typed->id)->orderBy('permission_id')->pluck('permission_id')->all())
+        ->toBe(DB::table('pbac_role_has_permissions')->where('role_id', 1)->orderBy('permission_id')->pluck('permission_id')->all());
+});
+
+it('uses the destination name collation when planning team role merges and conflicts', function () {
+    if (DB::getDriverName() !== 'sqlite') {
+        $this->markTestSkipped('This fixture uses SQLite NOCASE.');
+    }
+    Schema::table('pbac_roles', fn (Blueprint $table) => $table->string('name')->collation('NOCASE')->change());
+    seedSpatieFixture();
+    DB::table('roles')->where('id', 3)->update(['name' => 'EDITOR']);
+    $options = ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true];
+
+    DB::table('role_has_permissions')->insert(['role_id' => 3, 'permission_id' => 2]);
+    $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('Conflicting roles: editor')->assertFailed();
+    expect(DB::table('pbac_roles')->count())->toBe(0);
+    DB::table('role_has_permissions')->where(['role_id' => 3, 'permission_id' => 2])->delete();
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    expect(DB::table('pbac_roles')->where('name', 'EDITOR')->pluck('id')->all())->toBe([2]);
+});
+
+it('reports generated role name collisions before importing source grants', function () {
+    seedSpatieFixture();
+    DB::table('model_has_permissions')->insert([
+        ['model_type' => 'App\\Models\\Bot', 'model_id' => 30, 'permission_id' => 1, 'team_id' => 1],
+        ['model_type' => 'App\\Models\\User', 'model_id' => 31, 'permission_id' => 1, 'team_id' => 1],
+        ['model_type' => 'App\\Models\\User', 'model_id' => 32, 'permission_id' => 1, 'team_id' => 1],
+    ]);
+    DB::table('roles')->insert(['id' => 5, 'name' => 'user:31:team:1', 'team_id' => 2, 'guard_name' => 'web']);
+    DB::table('pbac_roles')->insert(['id' => 10, 'name' => 'user:32:team:1', 'context_type' => Project::class]);
+    DB::table('pbac_model_has_roles')->insert([
+        'role_id' => 10, 'model_type' => 'App\\Models\\Another', 'model_id' => 32, 'context_type' => Project::class, 'context_id' => '1',
+    ]);
+
+    $status = Artisan::call('pbac:migrate-from-spatie', [
+        '--with-teams' => true, '--team-model' => Project::class, '--collapse-direct-permissions' => true, '--commit' => true,
+    ]);
+    expect($status)->toBe(1)
+        ->and(Artisan::output())->toContain('user:30:team:1', 'user:31:team:1', 'user:32:team:1')
+        ->and(DB::table('pbac_roles')->count())->toBe(1)
+        ->and(DB::table('pbac_permissions')->count())->toBe(0);
+});
+
+it('generates destination keys for imported permissions, team copies and collapsed roles', function (string $type, string $roleModel, string $permissionModel) {
+    config(['pbac.keys.primary_key_type' => $type, 'pbac.models.role' => $roleModel, 'pbac.models.permission' => $permissionModel]);
+    $this->restoreBaselineSchema();
+    createSpatieFixtureTables($type);
+    $makeId = fn () => $type === 'uuid' ? (string) Str::uuid7() : (string) Str::ulid();
+    $role = $makeId();
+    $permission = $makeId();
+    DB::table('roles')->insert(['id' => $role, 'team_id' => null, 'name' => 'editor', 'guard_name' => 'web']);
+    DB::table('permissions')->insert(['id' => $permission, 'name' => 'edit', 'guard_name' => 'web']);
+    DB::table('role_has_permissions')->insert(['role_id' => $role, 'permission_id' => $permission]);
+    $member = ['team_id' => 3, 'model_type' => 'App\\Models\\User', 'model_id' => 7];
+    DB::table('model_has_roles')->insert(['role_id' => $role, ...$member]);
+    DB::table('model_has_permissions')->insert(['permission_id' => $permission, ...$member]);
+
+    $options = ['--with-teams' => true, '--team-model' => Project::class, '--collapse-direct-permissions' => true, '--commit' => true];
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    $ids = DB::table('pbac_roles')->pluck('id')->merge(DB::table('pbac_permissions')->pluck('id'));
+    expect($ids)->toHaveCount(4)->toContain($role);
+    foreach ($ids as $id) {
+        expect($type === 'uuid' ? Str::isUuid($id) : Str::isUlid($id))->toBeTrue();
+    }
+    expect(DB::table('pbac_model_has_roles')->where('context_id', '3')->count())->toBe(2);
+})->with([
+    ['uuid', UuidRole::class, UuidPermission::class],
+    ['ulid', UlidRole::class, UlidPermission::class],
+]);
+
+it('aligns the PostgreSQL role allocator only when a team import commits successfully', function () {
+    if (DB::getDriverName() !== 'pgsql') {
+        $this->markTestSkipped('PostgreSQL sequence semantics.');
+    }
+    seedSpatieFixture();
+    DB::table('roles')->insert(['id' => 9000, 'team_id' => 7, 'name' => 'high', 'guard_name' => 'web']);
+    $sequence = DB::scalar("SELECT pg_get_serial_sequence('pbac_roles', 'id')");
+    $state = fn () => DB::scalar('SELECT pg_sequence_last_value(?::regclass)', [$sequence]);
+    $before = $state();
+    $options = ['--with-teams' => true, '--team-model' => Project::class, '--collapse-direct-permissions' => true];
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    expect($state())->toBe($before);
+
+    DB::table('model_has_roles')->insert(['role_id' => 9000, 'team_id' => 6, 'model_type' => 'user', 'model_id' => 1]);
+    $this->artisan('pbac:migrate-from-spatie', [...$options, '--commit' => true])->assertFailed();
+    expect($state())->toBe($before);
+    DB::table('model_has_roles')->where('role_id', 9000)->delete();
+    $this->artisan('pbac:migrate-from-spatie', [...$options, '--commit' => true])->assertSuccessful();
+    $max = DB::table('pbac_roles')->max('id');
+    expect(DB::table('pbac_roles')->insertGetId(['name' => 'next']))->toBeGreaterThan($max);
+});
+
+it('matches a global team membership to an existing team definition only for identical grants', function () {
+    seedSpatieFixture();
+    DB::table('roles')->insert(['id' => 6, 'name' => 'admin', 'team_id' => 9, 'guard_name' => 'web']);
+    DB::table('model_has_roles')->insert(['role_id' => 1, 'team_id' => 7, 'model_type' => 'user', 'model_id' => 99]);
+    $options = ['--with-teams' => true, '--team-model' => Project::class, '--commit' => true];
+    $this->artisan('pbac:migrate-from-spatie', $options)->expectsOutputToContain('Conflicting roles: admin')->assertFailed();
+    expect(DB::table('pbac_roles')->count())->toBe(0);
+    DB::table('role_has_permissions')->insert([
+        ['role_id' => 6, 'permission_id' => 1],
+        ['role_id' => 6, 'permission_id' => 2],
+    ]);
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    expect(DB::table('pbac_model_has_roles')->where('model_id', 99)->pluck('role_id', 'context_id')->all())->toBe([7 => 6]);
 });

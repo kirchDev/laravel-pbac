@@ -81,3 +81,18 @@ it('reports every conflicting role before writing any data or schema', function 
         ->and(DB::table('legacy_roles')->count())->toBe(5)
         ->and(DB::table('legacy_assignments')->pluck('role_id')->sort()->values()->all())->toBe([4, 5, 9]);
 });
+
+it('plans the upgrade using the role name column collation', function () {
+    if (DB::getDriverName() !== 'sqlite') {
+        $this->markTestSkipped('This fixture uses SQLite NOCASE.');
+    }
+    $migration = legacyRoleContextMigration();
+    Schema::table('legacy_roles', fn (Blueprint $table) => $table->string('name')->collation('NOCASE')->change());
+    DB::table('legacy_roles')->where('id', 5)->update(['name' => 'Editor']);
+    DB::table('legacy_grants')->where('role_id', 5)->update(['permission_id' => 91]);
+    expect(fn () => $migration->up())->toThrow(RuntimeException::class, 'Conflicting roles: editor');
+    expect(Schema::hasColumn('legacy_roles', 'tenant_key'))->toBeTrue();
+    DB::table('legacy_grants')->where('role_id', 5)->update(['permission_id' => 3]);
+    $migration->up();
+    expect(DB::table('legacy_roles')->orderBy('id')->pluck('id')->all())->toBe([4, 9]);
+});
