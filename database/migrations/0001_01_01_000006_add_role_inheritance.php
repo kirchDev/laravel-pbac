@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -40,6 +41,15 @@ return new class extends Migration
                     'ulid' => $blueprint->foreignUlid('only_for_role_id'),
                     default => $blueprint->foreignId('only_for_role_id'),
                 };
+                if (DB::connection() instanceof MySqlConnection && in_array($key, ['uuid', 'ulid'], true)) {
+                    // A previous exact-identity migration may have changed the parent key before this rollback/reapply.
+                    $parent = Schema::getColumn($roles, 'id');
+                    if ($parent['collation'] !== null) {
+                        $column->charset(explode('_', $parent['collation'], 2)[0])->collation($parent['collation']);
+                    } elseif (preg_match('/^varbinary\((\d+)\)$/D', $parent['type'], $parts)) {
+                        $column->type('binary')->length((int) $parts[1]);
+                    }
+                }
                 $column->nullable()->constrained($roles)->cascadeOnDelete();
             });
         }

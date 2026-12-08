@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 it('upgrades every text identity in place and preserves existing role and permission references', function () {
     if (! DB::connection() instanceof MySqlConnection) {
@@ -56,4 +57,36 @@ it('upgrades every text identity in place and preserves existing role and permis
         }
     }
     expect(DB::table('roles')->where('name', 'EDITOR')->exists())->toBeTrue();
+});
+
+it('stores SQL null for a global role after all package migrations', function () {
+    DB::table('roles')->insert(['name' => 'editor']);
+    expect(DB::table('roles')->where('name', 'editor')->sole()->context_type)->toBeNull();
+});
+
+it('preserves literal and computed identity defaults when changing collation', function () {
+    if (! DB::connection() instanceof MySqlConnection) {
+        $this->markTestSkipped('Exercises MySQL and MariaDB column default metadata.');
+    }
+    DB::statement("ALTER TABLE model_has_roles MODIFY context_type VARCHAR(255) DEFAULT 'Team''s alias', MODIFY context_id VARCHAR(191) DEFAULT (concat('A', 'b'))");
+    (require __DIR__.'/../../database/migrations/0001_01_01_000008_preserve_exact_model_identities.php')->up();
+    $role = DB::table('roles')->insertGetId(['name' => 'editor']);
+    DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => 'User', 'model_id' => 1]);
+    expect(DB::table('model_has_roles')->sole())->toMatchObject(['context_type' => "Team's alias", 'context_id' => 'Ab']);
+});
+
+it('reapplies inheritance through exact identities after rolling back a UUID schema', function () {
+    if (! DB::connection() instanceof MySqlConnection) {
+        $this->markTestSkipped('Exercises collations of MySQL and MariaDB foreign keys.');
+    }
+    config(['pbac.keys.primary_key_type' => 'uuid']);
+    $this->restoreBaselineSchema();
+    $migrations = array_slice(glob(__DIR__.'/../../database/migrations/*.php'), 5, 3);
+    foreach (array_reverse($migrations) as $path) {
+        (require $path)->down();
+    }
+    foreach ($migrations as $path) {
+        (require $path)->up();
+    }
+    expect(collect(Schema::getForeignKeys('model_has_roles'))->pluck('columns')->all())->toContain(['only_for_role_id']);
 });

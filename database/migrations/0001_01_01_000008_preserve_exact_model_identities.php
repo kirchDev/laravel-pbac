@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\Query\Expression;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -42,6 +43,7 @@ return new class extends Migration
                     if (! preg_match('/^(var)?char\((\d+)\)$/D', $column['type'], $parts)) {
                         throw new RuntimeException("Convert the custom identity column {$table}.{$column['name']} to {$collation} before running this migration.");
                     }
+                    $column['default'] = $this->columnDefault($connection, $table, $column['name'], $column['default']);
                     $changes[$table][$column['name']] = [$column, (int) $parts[2]];
                 }
             }
@@ -97,6 +99,32 @@ return new class extends Migration
                 });
             }
         });
+    }
+
+    /** @return Expression<literal-string>|null */
+    private function columnDefault(MySqlConnection $connection, string $table, string $column, ?string $default): ?Expression
+    {
+        if ($default === null) {
+            return null;
+        }
+        if ($connection->isMaria()) {
+            // MariaDB returns SQL, including the quotes on literals and the unquoted NULL keyword.
+            $sql = '('.$default.')';
+        } else {
+            [$schema, $name] = Schema::getFacadeRoot()->parseSchemaAndTable($table, true);
+            $extra = $connection->scalar('SELECT EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                [$schema, $connection->getTablePrefix().$name, $column]);
+            if (str_contains((string) $extra, 'DEFAULT_GENERATED')) {
+                // MySQL exposes a generated expression without parentheses and with one layer of SQL string escaping.
+                $expression = strtr($default, ['\\\\' => '\\', "\\'" => "'", '\\"' => '"', '\\0' => "\0", '\\n' => "\n", '\\r' => "\r", '\\Z' => "\x1a"]);
+                $sql = '('.$expression.')';
+            } else {
+                $sql = $connection->escape($default);
+            }
+        }
+
+        /** @var literal-string $sql Quoted literal or the database's own default expression. */
+        return new Expression($sql);
     }
 
     public function down(): void
