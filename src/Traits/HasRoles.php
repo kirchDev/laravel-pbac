@@ -7,6 +7,8 @@ namespace KirchDev\Pbac\Traits;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\SQLiteConnection;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Models\Role;
@@ -21,6 +23,25 @@ use KirchDev\Pbac\Support\ModelIdentifier;
  */
 trait HasRoles
 {
+    protected static function bootHasRoles(): void
+    {
+        static::deleted(static function (Model $model): void {
+            // Soft-deleted holders retain their assignments for restoration.
+            if ($model->exists) {
+                return;
+            }
+
+            $type = $model->getMorphClass();
+            $id = $model->getKey();
+            $modelKey = config('pbac.column_names.model_morph_key', 'model_id');
+            $model->getConnection()->table(config('pbac.table_names.model_has_roles', 'model_has_roles'))
+                ->where(fn (Builder $held) => $held->where('model_type', $type)->where($modelKey, $id))
+                ->orWhere(fn (Builder $members) => $members->where('context_type', $type)->where('context_id', (string) $id))
+                ->delete();
+            app(DecisionCache::class)->reset();
+        });
+    }
+
     /**
      * @return MorphToMany<TRoleModel, $this, TRoleAssignmentModel, 'pivot'>
      */
@@ -53,11 +74,12 @@ trait HasRoles
 
     public function assignRoles(Model|string|int|bool|null ...$roles): static
     {
-        [$roles, $context, $restriction] = $this->assignmentArguments($roles);
-        $this->assignmentsFor($context, $restriction)->syncWithoutDetachingOrFail($this->resolveRoleKeys($roles, $context));
-        $this->resetPbacDecisionCache();
-
-        return $this;
+        return $this->withLockedRoleAssignments(function () use ($roles): void {
+            [$roles, $scope, $restriction] = $this->assignmentArguments($roles);
+            $keys = $this->resolveRoleKeys($roles, $scope);
+            $relation = $this->rolesIn($scope)->wherePivot('only_for_role_id', $restriction);
+            $this->applyRoleAssignments($relation, [(string) $restriction => array_fill_keys($keys, true)], false);
+        });
     }
 
     public function removeRole(Role|string|int $role, bool $global = false, ?Model $context = null, Role|string|int|null $onlyForRole = null): static
@@ -67,34 +89,81 @@ trait HasRoles
 
     public function removeRoles(Model|string|int|bool|null ...$roles): static
     {
-        [$roles, $context, $restriction] = $this->assignmentArguments($roles);
-        $assignments = $this->rolesIn($context);
-        if ($restriction !== null) {
-            $assignments->wherePivot('only_for_role_id', $restriction);
-        }
-        $assignments->detachOrFail($this->resolveRoleKeys($roles, $context));
-        $this->resetPbacDecisionCache();
-
-        return $this;
+        return $this->withLockedRoleAssignments(function () use ($roles): void {
+            [$roles, $scope, $restriction] = $this->assignmentArguments($roles);
+            $relation = $this->rolesIn($scope);
+            $query = $relation->newPivotQuery()->whereIn($relation->getRelatedPivotKeyName(), $this->resolveRoleKeys($roles, $scope));
+            if ($restriction !== null) {
+                $query->where('only_for_role_id', $restriction);
+            }
+            foreach ($query->lockForUpdate()->get() as $row) {
+                $relation->newExistingPivot((array) $row)->delete();
+            }
+            $relation->touchIfTouching();
+        });
     }
 
     /** @param iterable<Role|string|int|array{role: Role|string|int, onlyForRole: Role|string|int}> $roles */
     public function syncRoles(iterable $roles, bool $global = false, ?Model $context = null): static
     {
         $scope = $this->assignmentContext($global, $context);
-        $this->getConnection()->transaction(function () use ($scope, $roles): void {
+
+        return $this->withLockedRoleAssignments(function () use ($scope, $roles): void {
             $groups = [];
-            foreach ($this->rolesIn($scope)->newPivotQuery()->distinct()->pluck('only_for_role_id') as $restriction) {
-                $groups[(string) $restriction] = [];
-            }
             foreach ($roles as $entry) {
                 $restriction = is_array($entry) ? $this->restrictionKey($entry['onlyForRole'], $scope) : null;
                 $role = is_array($entry) ? $entry['role'] : $entry;
-                $groups[(string) $restriction][] = $this->resolveRoleKeys([$role], $scope)[0];
+                $key = $this->resolveRoleKeys([$role], $scope)[0];
+                $groups[(string) $restriction][$key] = true;
             }
-            foreach ($groups as $restriction => $keys) {
-                $this->assignmentsFor($scope, $restriction === '' ? null : $restriction)->sync($keys);
+            $this->applyRoleAssignments($this->rolesIn($scope), $groups, true);
+        });
+    }
+
+    /**
+     * @param  MorphToMany<TRoleModel, $this, TRoleAssignmentModel, 'pivot'>  $relation
+     * @param  array<int|string, array<int|string, true>>  $wanted
+     */
+    private function applyRoleAssignments(MorphToMany $relation, array $wanted, bool $replace): void
+    {
+        $changed = false;
+        $rolePivot = $relation->getRelatedPivotKeyName();
+        // Locking reads also see the last committed replacement inside an outer MySQL repeatable-read transaction.
+        foreach ($relation->newPivotQuery()->lockForUpdate()->get() as $row) {
+            $restriction = (string) $row->only_for_role_id;
+            if (isset($wanted[$restriction][$row->{$rolePivot}])) {
+                unset($wanted[$restriction][$row->{$rolePivot}]);
+            } elseif ($replace) {
+                $relation->newExistingPivot((array) $row)->delete();
+                $changed = true;
             }
+        }
+        foreach ($wanted as $restriction => $keys) {
+            if ($keys !== []) {
+                $assignments = clone $relation;
+                if ($restriction !== '') {
+                    $assignments->withPivotValue('only_for_role_id', $restriction);
+                }
+                $assignments->attach(array_keys($keys), touch: false);
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            $relation->touchIfTouching();
+        }
+    }
+
+    private function withLockedRoleAssignments(callable $change): static
+    {
+        $connection = $this->getConnection();
+        $connection->transaction(function () use ($connection, $change): void {
+            if ($connection instanceof SQLiteConnection) {
+                // SQLite has no row locks. Reserve the writer before taking a read snapshot.
+                $this->roles()->newPivotQuery()->whereRaw('0 = 1')->delete();
+            }
+            // The holder exists even when this context has no assignments to lock.
+            $this->newModelQuery()->whereKey($this->getKey())->lockForUpdate()->firstOrFail([$this->getKeyName()]);
+            $change();
         });
         $this->resetPbacDecisionCache();
 
@@ -171,16 +240,6 @@ trait HasRoles
         }
 
         return ModelIdentifier::fromModel($context);
-    }
-
-    /** @return MorphToMany<TRoleModel, $this, TRoleAssignmentModel, 'pivot'> */
-    private function assignmentsFor(?ModelIdentifier $context, int|string|null $restriction): MorphToMany
-    {
-        $assignments = $this->rolesIn($context);
-
-        return $restriction === null
-            ? $assignments->wherePivotNull('only_for_role_id')
-            : $assignments->withPivotValue('only_for_role_id', $restriction);
     }
 
     /** @return MorphToMany<TRoleModel, $this, TRoleAssignmentModel, 'pivot'> */

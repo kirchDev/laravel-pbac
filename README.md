@@ -25,6 +25,8 @@ That's it. Tenant-aware authorization in one line, native Laravel `Gate` semanti
 
 ## 📦 Installation
 
+Supported databases are SQLite, PostgreSQL, MySQL and MariaDB.
+
 ```bash
 composer require kirchdev/laravel-pbac
 ```
@@ -83,7 +85,7 @@ Gate::inspect('posts.update');  // ✅ Response with trace (if enabled)
 - **🎭 Roles & permissions** — plain Eloquent models you can swap out for your own (UUID / ULID / int keys).
 - **🏢 Model contexts** — scope assignments to a project, team or another Eloquent model.
 - **🚪 Native `Gate` integration** — `$user->can()`, `Gate::allows()`, `Gate::inspect()` all Just Work, with fallback to native Laravel gates.
-- **⚡ Per-request decision cache** — unconditional decisions are reused within a request. Auto-invalidates on role/permission mutations.
+- **⚡ Per-request decision cache** — direct, unconditional decisions are reused within a request. Inherited access rechecks the holder on each call.
 - **🔍 Decision trace** — opt-in audit trail of _why_ a check returned what it did. Redacted in production by default.
 - **🚀 Octane-aware** — optional reset listeners on `RequestTerminated`, `TaskTerminated`, `TickTerminated`. No stale state across requests.
 - **🧰 Heavy configuration** — model / table / column / key types all overridable. UUID setups supported out of the box.
@@ -250,7 +252,9 @@ $user->can('posts.update', $post);
 
 Pbac::lastDecision()?->reason();             // 'pbac.role_permission_allowed' | …
 Pbac::lastDecision()?->trace()->visible();   // structured entries
-Pbac::lastDecision()?->trace()->formatted(); // 'role_permission_query(allowed=1, targeted=1) → role_permission_allowed'
+Pbac::lastDecision()?->trace()->formatted();
+// With the 'team' morph alias and an inherited grant:
+// role_permission_grant(role_id=3, role=editor, holder_type=team, holder_id=7) → role_permission_query(allowed=1, targeted=1) → role_permission_allowed
 ```
 
 <details>
@@ -270,15 +274,15 @@ Pbac::withUnredactedTrace(function () use ($user, $post) {
 
 ## 🧹 Cascade behaviour on delete
 
-Foreign keys are deliberately set to `ON DELETE CASCADE` so the indexes never carry stale grants or assignments. Mark this on your operational checklist:
+| When you delete…                    | These rows go away automatically                                       |
+| :---------------------------------- | :--------------------------------------------------------------------- |
+| A `Role`                            | Permission grants, role assignments and assignments limited to it.     |
+| A `Permission`                      | Permission grants referencing it.                                      |
+| A `HasRoles` model through Eloquent | On hard deletion, its held assignments and memberships in its context. |
 
-| When you delete…               | These rows go away automatically                                            |
-| :----------------------------- | :-------------------------------------------------------------------------- |
-| A `Role`                       | All `role_has_permissions` rows for that role + all `model_has_roles` rows. |
-| A `Permission`                 | All `role_has_permissions` rows referencing it.                             |
-| A host model (e.g. `User`) row | **Not** automatic. `model_has_roles` rows on the morph side are orphaned.   |
+Inherited access requires a live holder on each check, including after a soft or bulk deletion. Restoring a soft-deleted team restores access through its retained assignments.
 
-The host-model side is polymorphic (`model_type` + `model_id`), so no FK enforces it. Hook your model's `deleting`/`deleted` events or run a periodic prune job if user/team deletions are part of your normal flow. If you need an audit trail of historical grants/assignments, capture it **before** deletion — once the cascade fires, the rows are gone.
+Bulk deletes, quiet deletes and raw SQL bypass Eloquent’s deletion callbacks. When hard-deleting holders this way, clean both sides of `model_has_roles` in the same transaction before reusing a model ID. Match the holder by `model_type` and the configured model key, and its members by `context_type` and `context_id`. Apply the same cleanup to context models that do not use `HasRoles`. Capture audit records before deletion.
 
 ## ⚙️ Configuration highlights
 

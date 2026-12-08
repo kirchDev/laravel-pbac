@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace KirchDev\Pbac\Queries;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\Grammars\MySqlGrammar;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use KirchDev\Pbac\Authorization\PermissionConditions;
 use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use stdClass;
 use Throwable;
 
 final class RolePermissionQuery
@@ -29,8 +32,8 @@ final class RolePermissionQuery
         $record = $target instanceof Model ? $target : null;
         $this->whereTargetMatches($query, $target instanceof Model ? ModelIdentifier::fromModel($target) : $target);
 
-        $grants = $query->get(['roles.id as role_id', 'roles.name as role', 'model_roles.model_type as holder_type', 'model_roles.'.$this->modelMorphKey().' as holder_id', 'role_permissions.condition']);
-        $cacheable = $grants->every(static fn (object $grant): bool => $grant->condition === null);
+        $grants = $this->liveAssignments($query->select('roles.id as role_id', 'roles.name as role', 'role_permissions.condition'), $actor, $cacheable);
+        $cacheable = $cacheable && $grants->every(static fn (object $grant): bool => $grant->condition === null);
 
         foreach ($grants as $grant) {
             if ($grant->condition === null || $this->conditionAllows($grant->condition, $actor, $permission, $record)) {
@@ -66,7 +69,7 @@ final class RolePermissionQuery
         $permissionPivot = $this->permissionPivotKey();
         $targetMorphKey = $this->targetMorphKey();
 
-        $permissions = $this->actorRolePermissionQuery($actor)
+        $query = $this->actorRolePermissionQuery($actor)
             ->join("{$tableNames['permissions']} as permissions", "role_permissions.{$permissionPivot}", '=', 'permissions.id')
             ->whereNull('role_permissions.condition')
             ->whereNull('role_permissions.target_type')
@@ -75,13 +78,10 @@ final class RolePermissionQuery
             ->where('permissions.name', '<>', '')
             ->orderBy('permissions.name')
             ->distinct()
-            ->pluck('permissions.name')
-            ->filter(static fn (mixed $permissionName): bool => $permissionName !== null)
-            ->values()
-            ->map(static fn (mixed $permissionName): string => (string) $permissionName)
-            ->all();
+            ->select('permissions.name');
 
-        return array_values($permissions);
+        return array_values($this->liveAssignments($query, $actor)->pluck('name')->uniqueStrict()
+            ->map(static fn (mixed $name): string => (string) $name)->all());
     }
 
     private function actorRolePermissionQuery(Model $actor, bool $includeContext = true): QueryBuilder
@@ -96,7 +96,34 @@ final class RolePermissionQuery
 
     public function actorHasRole(Model $actor, int|string $role, ?ModelIdentifier $context): bool
     {
-        return $this->actorAssignments($actor, $context)->where('roles.id', $role)->exists();
+        $query = $this->actorAssignments($actor, $context)->where('roles.id', $role);
+
+        return $this->liveAssignments($query, $actor)->isNotEmpty();
+    }
+
+    /** @return Collection<int, stdClass> */
+    private function liveAssignments(QueryBuilder $query, Model $actor, bool &$cacheable = true): Collection
+    {
+        $rows = $query->addSelect('model_roles.model_type as holder_type', 'model_roles.'.$this->modelMorphKey().' as holder_id')->get();
+        $isDirect = static fn (stdClass $row): bool => $row->holder_type === $actor->getMorphClass() && (string) $row->holder_id === (string) $actor->getKey();
+        $inherited = $rows->reject($isDirect);
+        if ($inherited->isEmpty()) {
+            return $rows;
+        }
+
+        // A bulk or quiet deletion can remove a holder without dispatching a cache reset.
+        $cacheable = false;
+        $live = [];
+        foreach ($inherited->groupBy('holder_type') as $type => $assignments) {
+            $class = Relation::getMorphedModel((string) $type) ?? (string) $type;
+            if (is_subclass_of($class, Model::class)) {
+                $holder = new $class;
+                $live[$type] = $holder->newQuery()->whereKey($assignments->pluck('holder_id')->all())
+                    ->pluck($holder->getKeyName())->flip()->all();
+            }
+        }
+
+        return $rows->filter(static fn (stdClass $row): bool => $isDirect($row) || isset($live[$row->holder_type][$row->holder_id]));
     }
 
     private function actorAssignments(Model $actor, ?ModelIdentifier $context): QueryBuilder

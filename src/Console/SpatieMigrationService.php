@@ -285,7 +285,7 @@ final class SpatieMigrationService
         $driver = $this->connection->getDriverName();
         $name = 'name';
         if ($this->options->guardPrefix) {
-            $prefixed = in_array($driver, ['mysql', 'mariadb', 'sqlsrv'], true)
+            $prefixed = in_array($driver, ['mysql', 'mariadb'], true)
                 ? "CONCAT(guard_name, ':', name)"
                 : "guard_name || ':' || name";
             $name = "CASE WHEN guard_name IS NULL OR guard_name = '' THEN name ELSE {$prefixed} END";
@@ -563,7 +563,6 @@ final class SpatieMigrationService
 
         return match ($this->connection->getDriverName()) {
             'pgsql' => "CAST({$key} AS TEXT) COLLATE \"C\"",
-            'sqlsrv' => "CAST({$key} AS NVARCHAR(255)) COLLATE Latin1_General_100_BIN2",
             default => "CAST({$key} AS TEXT) COLLATE BINARY",
         };
     }
@@ -575,7 +574,7 @@ final class SpatieMigrationService
         $modelId = $this->sourceIdentity('model_id');
         $teamId = $this->options->withTeams ? $this->sourceIdentity($this->options->teamColumn) : 'NULL';
         $holders = $this->directPermissions()->distinct()->selectRaw("{$modelType} AS model_type, {$modelId} AS model_id, {$teamId} AS team_id");
-        $nameExpression = in_array($this->connection->getDriverName(), ['mysql', 'mariadb', 'sqlsrv'], true)
+        $nameExpression = in_array($this->connection->getDriverName(), ['mysql', 'mariadb'], true)
             ? "CONCAT('user:', model_id, CASE WHEN team_id IS NULL THEN '' ELSE CONCAT(':team:', team_id) END)"
             : "'user:' || model_id || CASE WHEN team_id IS NULL THEN '' ELSE ':team:' || team_id END";
         $principals = $this->connection->query()->fromSub($holders, 'holders')->select('holders.*')->selectRaw($nameExpression.' AS role_name');

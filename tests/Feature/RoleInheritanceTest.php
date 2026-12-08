@@ -2,10 +2,12 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\Project;
+use KirchDev\Pbac\Tests\Fixtures\SoftDeletingTeam;
 use KirchDev\Pbac\Tests\Fixtures\Team;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
@@ -158,4 +160,47 @@ it('retains the compact context key across a migration round trip', function () 
     expect(Schema::hasIndex($table, $columns, 'unique'))->toBeTrue();
     $migration->up();
     expect(Schema::hasIndex($table, [...$columns, 'only_for_role_id'], 'unique'))->toBeTrue();
+});
+
+it('revokes inherited access immediately when a team is deleted', function (bool $bulk) {
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $team = Team::create(['name' => 'Team A']);
+    $project = Project::create(['name' => 'Project']);
+    $member = Role::findOrCreate('member', Team::class);
+    $viewer = Role::findOrCreate('viewer', Project::class)->givePermissionTo('projects.read');
+    $actor->assignRole($member, context: $team);
+    $team->assignRole($viewer, context: $project);
+    Pbac::setContext($project);
+    expect($actor->can('projects.read'))->toBeTrue();
+
+    if ($bulk) {
+        Team::query()->whereKey($team->getKey())->delete();
+    } else {
+        $team->delete();
+        expect($actor->roles()->count())->toBe(0)
+            ->and($team->roles()->count())->toBe(0);
+    }
+
+    expect($actor->can('projects.read'))->toBeFalse()
+        ->and($actor->hasRole($viewer))->toBeFalse()
+        ->and($actor->permissionNames())->toBe([]);
+})->with(['model delete' => false, 'bulk delete' => true]);
+
+it('honours soft deletion and restoration before a team is permanently removed', function () {
+    Schema::table('teams', fn (Blueprint $table) => $table->softDeletes());
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $team = SoftDeletingTeam::create(['name' => 'Team A']);
+    $project = Project::create(['name' => 'Project']);
+    $actor->assignRole(Role::findOrCreate('member', SoftDeletingTeam::class), context: $team);
+    $team->assignRole(Role::findOrCreate('viewer', Project::class)->givePermissionTo('read'), context: $project);
+    Pbac::setContext($project);
+    expect($actor->can('read'))->toBeTrue();
+
+    $team->delete();
+    expect($actor->can('read'))->toBeFalse();
+    $team->restore();
+    expect($actor->can('read'))->toBeTrue();
+    $team->forceDelete();
+    expect($actor->can('read'))->toBeFalse()
+        ->and($actor->roles()->count())->toBe(0);
 });

@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use KirchDev\Pbac\Models\Role;
+use KirchDev\Pbac\Tests\Fixtures\Project;
+use KirchDev\Pbac\Tests\Fixtures\Team;
+
+it('serializes competing replacements for the same holder even when their restrictions differ', function () {
+    $driver = DB::connection()->getDriverName();
+    if (! in_array($driver, ['pgsql', 'mysql', 'mariadb'], true)) {
+        $this->markTestSkipped('Requires concurrent database sessions with a lock timeout.');
+    }
+
+    $team = Team::create(['name' => 'Team']);
+    $project = Project::create(['name' => 'Project']);
+    $viewer = Role::findOrCreate('viewer', Project::class);
+    $lead = Role::findOrCreate('lead', Team::class);
+    $auditor = Role::findOrCreate('auditor', Team::class);
+    config(['database.connections.competitor' => array_diff_key(DB::connection()->getConfig(), ['name' => true])]);
+    $competingTeam = Team::on('competitor')->findOrFail($team->getKey());
+    expect($competingTeam->getConnection()->getPdo())->not->toBe($team->getConnection()->getPdo());
+    $competingTeam->getConnection()->statement($driver === 'pgsql' ? "SET lock_timeout = '100ms'" : 'SET innodb_lock_wait_timeout = 1');
+    $replacement = fn () => $competingTeam->syncRoles([['role' => $viewer, 'onlyForRole' => $auditor]], context: $project);
+
+    DB::beginTransaction();
+    try {
+        $team->syncRoles([['role' => $viewer, 'onlyForRole' => $lead]], context: $project);
+        try {
+            $replacement();
+            $this->fail('The second replacement completed while the first still held its transaction.');
+        } catch (QueryException $e) {
+            expect($driver === 'pgsql' ? $e->getCode() : $e->errorInfo[1])->toBe($driver === 'pgsql' ? '55P03' : 1205);
+        }
+    } finally {
+        DB::commit();
+    }
+
+    $replacement();
+    $competingTeam->assignRole($viewer, context: $project, onlyForRole: $auditor);
+    expect($team->roles()->pluck('only_for_role_id')->all())->toBe([$auditor->getKey()]);
+});
+
+it('uses current assignments when a caller already has an older MySQL read snapshot', function () {
+    if (! in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+        $this->markTestSkipped('Exercises InnoDB repeatable-read snapshots.');
+    }
+    $team = Team::create(['name' => 'Team']);
+    $project = Project::create(['name' => 'Project']);
+    $viewer = Role::findOrCreate('viewer', Project::class);
+    $lead = Role::findOrCreate('lead', Team::class);
+    $auditor = Role::findOrCreate('auditor', Team::class);
+    config(['database.connections.competitor' => array_diff_key(DB::connection()->getConfig(), ['name' => true])]);
+    $competingTeam = Team::on('competitor')->findOrFail($team->getKey());
+    $competingTeam->getConnection()->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    $competingTeam->getConnection()->transaction(function () use ($team, $competingTeam, $project, $viewer, $lead, $auditor) {
+        expect($competingTeam->roles()->count())->toBe(0);
+        $team->assignRole($viewer, context: $project, onlyForRole: $lead);
+        $competingTeam->assignRole($viewer, context: $project, onlyForRole: $lead);
+        $competingTeam->syncRoles([['role' => $viewer, 'onlyForRole' => $auditor]], context: $project);
+    });
+    expect($team->roles()->pluck('only_for_role_id')->all())->toBe([$auditor->getKey()]);
+});
