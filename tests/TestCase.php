@@ -26,7 +26,6 @@ abstract class TestCase extends OrchestraTestCase
 
         $app['config']->set('auth.defaults.guard', 'web');
         $app['config']->set('auth.providers.users.model', User::class);
-        $app['config']->set('pbac.organisation.enabled', true);
     }
 
     /**
@@ -48,6 +47,19 @@ abstract class TestCase extends OrchestraTestCase
                 'prefix' => '',
                 'schema' => 'public',
                 'sslmode' => 'prefer',
+            ],
+            'mysql', 'mariadb' => [
+                'driver' => $driver,
+                'host' => getenv('DB_HOST') ?: '127.0.0.1',
+                'port' => (int) (getenv('DB_PORT') ?: 3306),
+                'database' => getenv('DB_DATABASE') ?: 'pbac_test',
+                'username' => getenv('DB_USERNAME') ?: 'pbac',
+                'password' => getenv('DB_PASSWORD') ?: 'pbac',
+                'charset' => 'utf8mb4',
+                // Each engine's own default. Both ignore case, as most applications' tables do.
+                'collation' => $driver === 'mysql' ? 'utf8mb4_0900_ai_ci' : 'utf8mb4_uca1400_ai_ci',
+                'prefix' => '',
+                'strict' => true,
             ],
             default => [
                 'driver' => 'sqlite',
@@ -101,11 +113,17 @@ abstract class TestCase extends OrchestraTestCase
     {
         Schema::dropIfExists('users');
         Schema::dropIfExists('projects');
+        Schema::dropIfExists('teams');
 
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->string('name');
             $table->string('email')->unique();
+        });
+
+        Schema::create('teams', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
         });
 
         Schema::create('projects', function (Blueprint $table) {

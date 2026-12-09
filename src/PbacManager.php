@@ -5,59 +5,89 @@ declare(strict_types=1);
 namespace KirchDev\Pbac;
 
 use Closure;
+use Illuminate\Database\Eloquent\Model;
+use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PermissionResolver;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
+use KirchDev\Pbac\Authorization\PolicyStore;
+use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
+use KirchDev\Pbac\Support\ModelIdentifier;
 
-final class PbacManager
+final class PbacManager implements Resettable
 {
+    /** @var list<Model> */
+    private array $contexts = [];
+
     private ?Decision $lastDecision = null;
 
     private bool $traceUnredactedScope = false;
 
     public function __construct(
-        private readonly OrganisationResolver $organisationResolver,
         private readonly DecisionCache $decisionCache,
         private readonly PermissionResolver $permissionResolver,
     ) {}
 
-    public function currentOrganisationId(): int|string|null
+    public function policies(): PolicyStore
     {
-        return $this->organisationResolver->getOrganisationId();
+        return app(PolicyStore::class);
+    }
+
+    /** @return list<Model> */
+    public function currentContexts(): array
+    {
+        return $this->contexts;
+    }
+
+    /** @param Model|list<Model>|null $context */
+    public function setContext(Model|array|null $context): void
+    {
+        $contexts = [];
+        foreach (is_array($context) ? $context : ($context === null ? [] : [$context]) as $model) {
+            if (! $model instanceof Model) {
+                throw new InvalidArgumentException('Expected models as PBAC contexts.');
+            }
+
+            $key = ModelIdentifier::fromContext($model)->key();
+            $existing = $contexts[$key] ?? null;
+            if ($existing !== null && $existing !== $model) {
+                $attributes = $model->getAttributes();
+                $existingAttributes = $existing->getAttributes();
+                ksort($attributes, SORT_STRING);
+                ksort($existingAttributes, SORT_STRING);
+
+                if ($attributes !== $existingAttributes) {
+                    throw new InvalidArgumentException('Copies of the same PBAC context have different raw attributes. Pass one model per context.');
+                }
+            }
+
+            $contexts[$key] ??= $model;
+        }
+        ksort($contexts, SORT_STRING);
+
+        $this->contexts = array_values($contexts);
+        $this->decisionCache->reset();
     }
 
     /**
-     * Run $callback with the given organisation as the active context.
-     *
-     * The previous context is captured before the call and restored after,
-     * even when $callback throws. Decision cache is reset on enter and exit
-     * so role/permission lookups never bleed across scopes.
-     *
      * @template T
      *
+     * @param  Model|list<Model>|null  $context
      * @param  Closure(): T  $callback
      * @return T
      */
-    public function withOrganisation(int|string|null $organisationId, Closure $callback): mixed
+    public function inContext(Model|array|null $context, Closure $callback): mixed
     {
-        return $this->runInScope($organisationId, $callback);
-    }
+        $previous = $this->contexts;
+        $this->setContext($context);
 
-    /**
-     * Run $callback with no active organisation context.
-     *
-     * Mirrors {@see self::withOrganisation()}; convenience for global checks.
-     *
-     * @template T
-     *
-     * @param  Closure(): T  $callback
-     * @return T
-     */
-    public function withoutOrganisation(Closure $callback): mixed
-    {
-        return $this->runInScope(null, $callback);
+        try {
+            return $callback();
+        } finally {
+            $this->contexts = $previous;
+            $this->decisionCache->reset();
+        }
     }
 
     /**
@@ -123,40 +153,11 @@ final class PbacManager
 
     public function reset(): void
     {
-        $this->organisationResolver->clearOrganisationId();
+        $this->contexts = [];
         $this->decisionCache->reset();
         $this->permissionResolver->reset();
+        $this->policies()->reset();
         $this->lastDecision = null;
         $this->traceUnredactedScope = false;
-    }
-
-    /**
-     * @template T
-     *
-     * @param  Closure(): T  $callback
-     * @return T
-     */
-    private function runInScope(int|string|null $organisationId, Closure $callback): mixed
-    {
-        $previousOrganisationId = $this->organisationResolver->getOrganisationId();
-
-        $this->applyScope($organisationId);
-
-        try {
-            return $callback();
-        } finally {
-            $this->applyScope($previousOrganisationId);
-        }
-    }
-
-    private function applyScope(int|string|null $organisationId): void
-    {
-        if ($organisationId === null) {
-            $this->organisationResolver->clearOrganisationId();
-        } else {
-            $this->organisationResolver->setOrganisationId($organisationId);
-        }
-
-        $this->decisionCache->reset();
     }
 }

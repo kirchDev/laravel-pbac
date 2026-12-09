@@ -6,10 +6,12 @@ namespace KirchDev\Pbac\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
+use KirchDev\Pbac\Authorization\PermissionConditions;
+use KirchDev\Pbac\Relations\RolePermissionRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
 
 /**
@@ -23,7 +25,8 @@ class Role extends Model
      */
     protected $fillable = [
         'name',
-        'organisation_id',
+        'context_type',
+        'context_id',
     ];
 
     protected static function booted(): void
@@ -32,18 +35,39 @@ class Role extends Model
         static::deleted(fn (): null => self::flushPbacDecisionCache());
     }
 
+    /** @return array<string, mixed> */
+    protected function getAttributesForInsert(): array
+    {
+        $attributes = parent::getAttributesForInsert();
+        if (isset($attributes['context_type']) !== isset($attributes['context_id'])) {
+            throw new InvalidArgumentException('A role requires both a context type and ID, or neither.');
+        }
+
+        return $attributes;
+    }
+
+    /** @return array<string, mixed> */
+    protected function getDirtyForUpdate(): array
+    {
+        $dirty = parent::getDirtyForUpdate();
+        foreach (['context_type', 'context_id'] as $column) {
+            if (! array_key_exists($column, $dirty)) {
+                continue;
+            }
+            // A partial select may omit the original scope even when the caller supplied the same value.
+            if (array_key_exists($column, $this->getRawOriginal())
+                || $this->setKeysForSaveQuery($this->newModelQuery())->toBase()->useWritePdo()->value($column) !== $dirty[$column]) {
+                throw new InvalidArgumentException('A role’s context type and ID cannot be changed after creation.');
+            }
+            unset($dirty[$column]);
+        }
+
+        return $dirty;
+    }
+
     public function getTable(): string
     {
         return config('pbac.table_names.roles', 'roles');
-    }
-
-    public function isFillable($key): bool
-    {
-        if ($key === config('pbac.column_names.organisation_foreign_key', 'organisation_id')) {
-            return true;
-        }
-
-        return parent::isFillable($key);
     }
 
     /**
@@ -60,67 +84,73 @@ class Role extends Model
         /** @var class-string<TRolePermissionModel> $rolePermissionModel */
         $rolePermissionModel = config('pbac.models.role_permission', RolePermission::class);
 
-        return $this->belongsToMany($permissionModel, $table, $rolePivot, $permissionPivot)
+        $permission = $this->newRelatedInstance($permissionModel);
+        $relation = new RolePermissionRelation(
+            $permission->newQuery(), ModelIdentifier::relationParent($this), $table,
+            $rolePivot, $permissionPivot, $this->getKeyName(), $permission->getKeyName(), __FUNCTION__,
+        );
+
+        return $relation
             ->using($rolePermissionModel)
-            ->withPivot(['target_type', $targetMorphKey]);
+            ->withPivot(['target_type', $targetMorphKey, 'condition']);
     }
 
-    public static function findOrCreate(string $name, int|string|null $organisationId = null): static
+    public static function findOrCreate(string $name, Model|string|null $context = null): static
     {
-        $organisationEnabled = (bool) config('pbac.organisation.enabled', false);
-        $organisationForeignKey = config('pbac.column_names.organisation_foreign_key', 'organisation_id');
+        return static::query()->firstOrCreate(['name' => $name, ...self::contextAttributes($context)]);
+    }
 
-        $attributes = [
-            'name' => $name,
-        ];
+    public static function findByName(string $name, Model|string|null $context = null): static
+    {
+        return static::query()->where('name', $name)->where(self::contextAttributes($context))->firstOrFail();
+    }
 
-        if ($organisationEnabled) {
-            $attributes[$organisationForeignKey] = $organisationId;
+    /** @return array{context_type: ?string, context_id: ?string} */
+    private static function contextAttributes(Model|string|null $context): array
+    {
+        if (is_string($context) || ($context !== null && ! $context->exists)) {
+            throw new InvalidArgumentException('Pass a persisted context model when resolving a scoped role.');
+        }
+        $identity = $context === null ? null : ModelIdentifier::fromModel($context);
+
+        return ['context_type' => $identity?->type, 'context_id' => $identity === null ? null : (string) $identity->id];
+    }
+
+    public function setContextTypeAttribute(?string $value): void
+    {
+        $this->attributes['context_type'] = self::contextMorphType($value);
+    }
+
+    public function setContextIdAttribute(int|string|null $value): void
+    {
+        $this->attributes['context_id'] = $value === null ? null : (string) $value;
+    }
+
+    private static function contextMorphType(?string $type): ?string
+    {
+        if ($type === null) {
+            return null;
         }
 
-        /** @var static $role */
-        $role = static::query()->firstOrCreate($attributes);
-
-        return $role;
-    }
-
-    public static function findByName(string $name, int|string|null $organisationId = null): static
-    {
-        $organisationEnabled = (bool) config('pbac.organisation.enabled', false);
-        $organisationForeignKey = config('pbac.column_names.organisation_foreign_key', 'organisation_id');
-
-        $query = static::query()->where('name', $name);
-
-        if ($organisationEnabled) {
-            $query->where($organisationForeignKey, $organisationId);
+        $class = Relation::getMorphedModel($type) ?? $type;
+        if (! is_subclass_of($class, Model::class)) {
+            throw new InvalidArgumentException("Invalid role context model [{$type}].");
         }
 
-        /** @var static $role */
-        $role = $query->firstOrFail();
-
-        return $role;
+        return (new $class)->getMorphClass();
     }
 
-    public function givePermissionTo(Permission|string $permission, ?Model $target = null): static
+    public function givePermissionTo(Permission|string $permission, ?Model $target = null, ?string $when = null): static
     {
-        $permission = $this->resolvePermission($permission);
-        $target = $target ? ModelIdentifier::fromModel($target) : null;
-
         $this->assertPersisted();
-
-        $table = config('pbac.table_names.role_has_permissions', 'role_has_permissions');
-        $rolePivot = config('pbac.column_names.role_pivot_key') ?: 'role_id';
-        $permissionPivot = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
-        $targetMorphKey = config('pbac.column_names.target_morph_key', 'target_id');
-
-        DB::table($table)->updateOrInsert([
-            $rolePivot => $this->getKey(),
-            $permissionPivot => $permission->getKey(),
-            'target_type' => $target?->type,
-            $targetMorphKey => $target?->id,
+        PermissionConditions::assertRegistered($when);
+        $identifier = $target === null ? null : ModelIdentifier::fromModel($target);
+        $permission = $this->resolvePermission($permission);
+        $this->permissions()->attach($permission, [
+            'target_type' => $identifier?->type,
+            config('pbac.column_names.target_morph_key', 'target_id') => $identifier?->id,
+            'condition' => $when,
         ]);
-
-        $this->resetPbacDecisionCache();
 
         return $this;
     }
@@ -138,8 +168,8 @@ class Role extends Model
         $targetMorphKey = config('pbac.column_names.target_morph_key', 'target_id');
 
         DB::table($table)
-            ->where($rolePivot, $this->getKey())
-            ->where($permissionPivot, $permission->getKey())
+            ->where($rolePivot, $this->getKeyForSaveQuery())
+            ->where($permissionPivot, ModelIdentifier::persistedKey($permission))
             ->where('target_type', $target?->type)
             ->where($targetMorphKey, $target?->id)
             ->delete();
@@ -162,8 +192,8 @@ class Role extends Model
         $targetMorphKey = config('pbac.column_names.target_morph_key', 'target_id');
 
         return DB::table($table)
-            ->where($rolePivot, $this->getKey())
-            ->where($permissionPivot, $permission->getKey())
+            ->where($rolePivot, $this->getKeyForSaveQuery())
+            ->where($permissionPivot, ModelIdentifier::persistedKey($permission))
             ->where('target_type', $target?->type)
             ->where($targetMorphKey, $target?->id)
             ->exists();
@@ -172,7 +202,7 @@ class Role extends Model
     private function resolvePermission(Permission|string $permission): Permission
     {
         if ($permission instanceof Permission) {
-            return $permission;
+            return ModelIdentifier::relationParent($permission);
         }
 
         $permissionModel = config('pbac.models.permission', Permission::class);
@@ -182,19 +212,9 @@ class Role extends Model
 
     private function assertPersisted(): void
     {
-        if ($this->getKey() === null) {
+        if ($this->getKeyForSaveQuery() === null) {
             throw new InvalidArgumentException('A role must be persisted before permissions can be granted.');
         }
-    }
-
-    public function setCurrentOrganisation(): void
-    {
-        if (! (bool) config('pbac.organisation.enabled', false)) {
-            return;
-        }
-
-        app(OrganisationResolver::class)->setOrganisationId($this->getAttribute(config('pbac.column_names.organisation_foreign_key', 'organisation_id')));
-        app(DecisionCache::class)->reset();
     }
 
     private function resetPbacDecisionCache(): void

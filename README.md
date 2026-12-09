@@ -18,12 +18,23 @@
 ---
 
 ```php
-Pbac::withOrganisation($org->id, fn () => $user->can('members.invite')); // ✅
+Role::findOrCreate('member', $team)->givePermissionTo('repositories.write');
+$dana->assignRole('member', context: $team);
+
+Pbac::inContext([$team, $organisation], fn () => $dana->can('repositories.write', $repository)); // ✅
 ```
 
-That's it. Tenant-aware authorization in one line, native Laravel `Gate` semantics, no manual scope plumbing.
+That's it. Roles that belong to a team, an organisation or any other model, checked with Laravel's own `can()`.
+
+## 🤔 Why
+
+Permission packages usually know one kind of tenant, and one of them at a time. As soon as a repository belongs to a team **and** an organisation, you combine several checks by hand.
+
+`laravel-pbac` asks once. Each role belongs to exactly one place, a check covers every place you name, and a denial always wins. Afterwards you can see which role or policy decided.
 
 ## 📦 Installation
+
+Supported databases are SQLite, PostgreSQL, MySQL and MariaDB.
 
 ```bash
 composer require kirchdev/laravel-pbac
@@ -45,7 +56,7 @@ php artisan migrate
 
 > [!IMPORTANT]
 > Set `pbac.keys.*` in the published config **before** you run `migrate` — the migrations read that
-> config at run time and bake the key types into the schema.
+> config at run time and bake the key types into the schema. Details: [Installation](docs/1.getting-started/1.installation.md).
 
 ## 🚀 Quick start
 
@@ -61,263 +72,60 @@ class User extends Authenticatable
 }
 ```
 
-Create roles, attach permissions, assign, check:
+Create a role, give it a permission, assign it, check it:
 
 ```php
-use KirchDev\Pbac\Models\{Permission, Role};
+use KirchDev\Pbac\Facades\Pbac;
+use KirchDev\Pbac\Models\Role;
 
-$role = Role::create(['name' => 'editor']);
-$role->permissions()->attach(
-    Permission::create(['name' => 'posts.update'])
-);
+// Everywhere
+Role::findOrCreate('editor')->givePermissionTo('posts.update');
+$user->assignRole('editor', global: true);
 
-$user->assignRole($role);
+$user->can('posts.update'); // ✅ true
 
-$user->can('posts.update');     // ✅ true
-Gate::allows('posts.update');   // ✅ true (same plumbing)
-Gate::inspect('posts.update');  // ✅ Response with trace (if enabled)
+// Only in one organisation
+Role::findOrCreate('admin', $organisation)->givePermissionTo('members.invite');
+$user->assignRole('admin', context: $organisation);
+
+Pbac::inContext($organisation, fn () => $user->can('members.invite')); // ✅ true
 ```
+
+Organisations, teams and single repositories in one setup, down to the rows in the database: [the full example](docs/3.guides/01.organisations-teams-and-repositories.md).
 
 ## ✨ Features
 
-- **🎭 Roles & permissions** — plain Eloquent models you can swap out for your own (UUID / ULID / int keys).
-- **🏢 Organisation/tenant scoping** — first-class, with a pluggable `OrganisationResolver`.
-- **🚪 Native `Gate` integration** — `$user->can()`, `Gate::allows()`, `Gate::inspect()` all Just Work, with fallback to native Laravel gates.
-- **⚡ Per-request decision cache** — repeated checks within a request are free. Auto-invalidates on role/permission mutations.
-- **🔍 Decision trace** — opt-in audit trail of _why_ a check returned what it did. Redacted in production by default.
-- **🚀 Octane-aware** — optional reset listeners on `RequestTerminated`, `TaskTerminated`, `TickTerminated`. No stale state across requests.
-- **🧰 Heavy configuration** — model / table / column / key types all overridable. UUID setups supported out of the box.
-- **🧪 Library-grade** — Pest 5 + Testbench, no host app needed.
-
-## 🏢 Multi-tenant authorization
-
-Enable organisation scoping:
-
-```php
-// config/pbac.php
-'organisation' => [
-    'enabled' => true,
-    'resolver' => \KirchDev\Pbac\Organisation\DefaultOrganisationResolver::class,
-],
-```
-
-Scope authorization for the current request:
-
-```php
-use KirchDev\Pbac\Facades\Pbac;
-
-Pbac::withOrganisation($organisation->id, function () use ($user) {
-    $user->can('members.invite'); // checked against org-bound roles
-    $user->can('billing.view');   // …same scope
-});
-
-// Global checks — no active org
-Pbac::withoutOrganisation(fn () => $user->can('admin.impersonate'));
-```
-
-The decision cache resets on scope enter/exit, so checks **never bleed across tenants**.
-
-<details>
-<summary>Assigning global roles when org scoping is enabled</summary>
-
-To prevent silent mis-targeting, role **mutations** by name refuse to resolve a global role unless the caller signals intent. Pass `global: true`, or wrap the call in `Pbac::withoutOrganisation()` and assign by `Role` instance:
-
-```php
-$user->assignRole('superadmin', global: true);
-$user->removeRole('superadmin', global: true);
-$user->syncRoles(['superadmin', 'support_lead'], global: true);
-$user->hasRole('superadmin', global: true);
-
-// Equivalent for arbitrary mixed batches:
-$role = Role::findOrCreate('superadmin');
-Pbac::withoutOrganisation(fn () => $user->assignRole($role));
-```
-
-Inside an active organisation scope, `$user->assignRole('owner')` resolves the org-scoped row only — global rows with the same name are deliberately invisible to mutations without the explicit flag.
-
-</details>
-
-<details>
-<summary>Bring your own resolver</summary>
-
-Bring your own resolver (e.g. backed by a tenancy package or route binding):
-
-```php
-final class TenantRouteResolver implements \KirchDev\Pbac\Contracts\OrganisationResolver
-{
-    public function getOrganisationId(): int|string|null
-    {
-        return request()->route('organisation')?->getKey();
-    }
-    // …setOrganisationId, clearOrganisationId
-}
-```
-
-Wire it via `pbac.organisation.resolver`.
-
-</details>
-
-## 🧰 Console commands
-
-Bootstrapping the first administrator is a data operation, not a migration. Two always-registered commands cover it:
-
-```bash
-# Grant a global role
-php artisan pbac:role:assign 1 superadmin --global
-
-# Grant an organisation-bound role, looking the target up by email
-php artisan pbac:role:assign ops@example.com owner --organisation=42 --column=email
-
-# Take it away again
-php artisan pbac:role:revoke 1 superadmin --global
-```
-
-<details>
-<summary>All command options</summary>
-
-| Option           | What it does                                                                                                     |
-| :--------------- | :--------------------------------------------------------------------------------------------------------------- |
-| `--global`       | Target the global role. Required when organisation scoping is on and the role is not organisation-bound.         |
-| `--organisation` | Target the role bound to this organisation. Mutually exclusive with `--global`.                                  |
-| `--model`        | Fully qualified target model class. Overrides `pbac.models.default_model` and the default guard's auth provider. |
-| `--column`       | Column to look the identifier up on. Defaults to the primary key.                                                |
-
-</details>
-
-> [!IMPORTANT]
-> **Scope is never inferred.** While `pbac.organisation.enabled` is on, exactly one of `--global` / `--organisation=` is required — a forgotten flag must not silently grant a global role in production. With the feature off, neither flag applies.
-
-Both commands write through the `HasRoles` trait, so they inherit its strict scope resolution and decision-cache reset; a target model that does not use the trait is rejected rather than written at pivot level. After the change they print the target's resulting role set, which is the verification a bootstrap call needs. An ambiguous `--column` lookup is refused rather than resolved to the first match.
-
-## 🔍 Decision trace
-
-Wondering _why_ a permission check returned what it did? Turn on tracing:
-
-```php
-// config/pbac.php
-'trace' => [
-    'enabled' => true,
-    // null → auto: redact when APP_ENV=production AND APP_DEBUG=false
-    // true|false → forced
-    'redact' => null,
-],
-```
-
-<details>
-<summary>Structured logging of decisions</summary>
-
-```php
-// config/pbac.php
-'trace' => [
-    'log' => [
-        'enabled' => false,           // structured logging via Laravel's logger
-        'channel' => null,            // null = default channel
-        'level' => 'info',
-        'on' => 'deny',               // or 'all'
-    ],
-],
-```
-
-</details>
-
-`Gate::inspect()` carries a denial's reason code via `Response::message()`; an allow carries none:
-
-```php
-$response = Gate::inspect('posts.update', $post);
-
-$response->allowed();  // bool
-$response->message();  // null on allow | 'pbac.no_matching_role_permission' | …
-```
-
-For the reason of every decision, allows included, and the human-readable trace, reach for the last decision through the `Pbac` facade:
-
-```php
-use KirchDev\Pbac\Facades\Pbac;
-
-$user->can('posts.update', $post);
-
-Pbac::lastDecision()?->reason();             // 'pbac.role_permission_allowed' | …
-Pbac::lastDecision()?->trace()->visible();   // structured entries
-Pbac::lastDecision()?->trace()->formatted(); // 'role_permission_query(allowed=1, targeted=1) → role_permission_allowed'
-```
-
-<details>
-<summary>Production redaction and the unredacted escape hatch</summary>
-
-Production redacts trace context arrays by default (step names stay; values are stripped). Opt in to the full trace per request when you need it — e.g. for an admin debug route:
-
-```php
-Pbac::withUnredactedTrace(function () use ($user, $post) {
-    $user->can('posts.update', $post);
-
-    return Pbac::lastDecision()?->trace()->formatted(); // unredacted
-});
-```
-
-</details>
-
-## 🧹 Cascade behaviour on delete
-
-Foreign keys are deliberately set to `ON DELETE CASCADE` so the indexes never carry stale grants or assignments. Mark this on your operational checklist:
-
-| When you delete…               | These rows go away automatically                                            |
-| :----------------------------- | :-------------------------------------------------------------------------- |
-| A `Role`                       | All `role_has_permissions` rows for that role + all `model_has_roles` rows. |
-| A `Permission`                 | All `role_has_permissions` rows referencing it.                             |
-| A host model (e.g. `User`) row | **Not** automatic. `model_has_roles` rows on the morph side are orphaned.   |
-
-The host-model side is polymorphic (`model_type` + `model_id`), so no FK enforces it. Hook your model's `deleting`/`deleted` events or run a periodic prune job if user/team deletions are part of your normal flow. If you need an audit trail of historical grants/assignments, capture it **before** deletion — once the cascade fires, the rows are gone.
-
-## ⚙️ Configuration highlights
-
-`config/pbac.php` is heavily parameterised — see the file for inline docs. Most common knobs:
-
-| Key                                  | What it controls                                                                                         |
-| :----------------------------------- | :------------------------------------------------------------------------------------------------------- |
-| `models.*`                           | Swap any of the 4 Eloquent models (Role / Permission / RoleAssignment / RolePermission).                 |
-| `table_names.*`                      | Override defaults if they collide with existing tables.                                                  |
-| `keys.*`                             | `id` / `uuid` / `ulid` for primary keys, model morphs, target morphs, org FK. Set **before** migrations. |
-| `column_names.*`                     | Pivot and morph key column names (handy for UUID setups).                                                |
-| `organisation.enabled` / `.resolver` | Toggle multi-tenancy, plug a custom resolver.                                                            |
-| `gate.fallback_to_laravel_gates`     | Whether unmatched abilities fall back to native Laravel gates.                                           |
-| `trace.enabled`                      | Capture per-decision explanations. Redacted in prod by default.                                          |
-| `cache.*`                            | Reserved — decisions are always cached per request, and no code reads these keys yet.                    |
-| `register_octane_reset_listener`     | Reset scoped state at Octane worker boundaries.                                                          |
-
-## 🔁 Migrating from `spatie/laravel-permission`
-
-Coming from `spatie/laravel-permission`? See the dedicated guide for schema, API,
-and multi-tenancy differences plus a copy-pasteable data-migration script:
-[docs/1.guides/1.migrate-from-spatie-laravel-permission.md](docs/1.guides/1.migrate-from-spatie-laravel-permission.md).
-
-## ⬆️ Upgrading
-
-<details>
-<summary>Migrations are publish-only (breaking)</summary>
-
-The service provider no longer calls `loadMigrationsFrom()`. The migrations reach your application
-through the `pbac-migrations` tag only, so schema changes are reviewed in your repository instead of
-arriving with a `composer update`.
-
-Publish them once before your next deploy:
-
-```bash
-php artisan vendor:publish --tag=pbac-migrations
-```
-
-Published copies are stamped with the moment you publish them, so they slot into your own migration
-timeline rather than carrying the package's dates into your repository.
-
-**If you already published them** from an earlier release, this is a no-op: publishing reuses the
-filenames you already have, so nothing is duplicated and `php artisan migrate` finds nothing new.
-
-**If you relied on the auto-load and never published**, this is a breaking change and needs a hand.
-Your database already has the pbac tables, but recorded them under the package's own filenames —
-the published copies carry generated ones, which Laravel reads as unrun. The next `migrate` would
-try to create tables that already exist. Reconcile your `migrations` table with the published
-filenames before that run.
-
-</details>
+- **🏢 Roles with a place** — a role is global or belongs to exactly one organisation, team or other model.
+- **🧭 One check, several places** — access can come from the team, the organisation or a global role.
+- **🎯 Single records** — grant a permission for everything, or only for the records you name.
+- **🧩 Conditions** — limit a permission with your own class, such as "only your own posts".
+- **⛔ Policies** — block or allow a permission regardless of roles. A denial always wins.
+- **👥 Roles through teams** — give a team a role and its members inherit it.
+- **🔍 Decision trace** — see which role or policy decided. Values are redacted in production.
+- **🚪 Native `Gate` integration** — `$user->can()`, `@can` and `Gate::allows()` work as usual, next to your own gates.
+- **🧰 Your schema** — int, UUID or ULID keys, and your own models, table and column names.
+
+How it compares with `spatie/laravel-permission` and Bouncer: [Comparison](docs/1.getting-started/3.comparison.md).
+
+## 📚 Documentation
+
+| I want to…                              | Page                                                                                                 |
+| :-------------------------------------- | :--------------------------------------------------------------------------------------------------- |
+| understand how a check is decided       | [How a check is decided](docs/2.concepts/1.how-a-check-is-decided.md)                                |
+| use roles per organisation or team      | [Roles and contexts](docs/2.concepts/2.roles-and-contexts.md)                                        |
+| limit a permission to records           | [Permissions and targets](docs/2.concepts/3.permissions-and-targets.md)                              |
+| allow only a user's own records         | [Limit a permission with a condition](docs/3.guides/02.limit-a-permission-with-a-condition.md)       |
+| block or open something for everyone    | [Deny or allow with policies](docs/3.guides/03.deny-or-allow-with-policies.md)                       |
+| give a whole team a role                | [Inherit roles through a team](docs/3.guides/04.inherit-roles-through-a-team.md)                     |
+| know why access was denied              | [Find out why access was decided](docs/3.guides/05.find-out-why-access-was-decided.md)               |
+| test access rules                       | [Test your access rules](docs/3.guides/06.test-your-access-rules.md)                                 |
+| delete users or teams safely            | [Delete users, teams and organisations](docs/3.guides/07.delete-users-teams-and-organisations.md)    |
+| assign the first administrator          | [Console commands](docs/4.reference/2.console-commands.md)                                           |
+| see the tables                          | [Database schema](docs/4.reference/1.database-schema.md)                                             |
+| upgrade from 0.7                        | [Upgrade from 0.7](docs/3.guides/08.upgrade-from-0-7.md)                                             |
+| switch from `spatie/laravel-permission` | [Migrate from spatie/laravel-permission](docs/3.guides/09.migrate-from-spatie-laravel-permission.md) |
+
+Every setting is explained in [`config/pbac.php`](config/pbac.php).
 
 ## 🤝 Contributing
 

@@ -10,12 +10,14 @@ use Illuminate\Support\Facades\Gate;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PbacAuthorizer;
 use KirchDev\Pbac\Authorization\PermissionResolver;
+use KirchDev\Pbac\Authorization\PolicyStore;
 use KirchDev\Pbac\Console\AssignRoleCommand;
 use KirchDev\Pbac\Console\MigrateFromSpatieCommand;
+use KirchDev\Pbac\Console\PolicyCommand;
 use KirchDev\Pbac\Console\RevokeRoleCommand;
 use KirchDev\Pbac\Contracts\Authorizer;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
 use KirchDev\Pbac\Gate\PbacGate;
+use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
@@ -37,7 +39,7 @@ class PbacServiceProvider extends PackageServiceProvider
         $package
             ->name('laravel-pbac')
             ->hasConfigFile()
-            ->hasCommands(AssignRoleCommand::class, RevokeRoleCommand::class)
+            ->hasCommands(AssignRoleCommand::class, RevokeRoleCommand::class, PolicyCommand::class)
             ->discoversMigrations();
     }
 
@@ -55,19 +57,30 @@ class PbacServiceProvider extends PackageServiceProvider
             return $this;
         }
 
-        return parent::bootPackageMigrations();
+        parent::bootPackageMigrations();
+
+        if ($this->app->runningInConsole()) {
+            $schema = 'scope_role_assignments_to_contexts.php';
+            $upgrade = 'convert_organisation_roles_to_contexts.php';
+            $schemaSource = $this->package->basePath('/../database/migrations/0001_01_01_000005_'.$schema);
+            $schemaTarget = static::pathsToPublish(static::class, 'pbac-migrations')[$schemaSource];
+
+            // Sharing the schema migration's stamp sorts the conversion first, even on a later publish.
+            $published = glob(database_path('migrations/*_'.$upgrade)) ?: [];
+            $target = $published[0] ?? substr($schemaTarget, 0, -strlen($schema)).$upgrade;
+            $this->publishes([
+                $this->package->basePath('/../database/organisation-upgrade/0001_01_01_000011_'.$upgrade) => $target,
+            ], 'pbac-organisation-upgrade');
+        }
+
+        return $this;
     }
 
     public function packageRegistered(): void
     {
-        $this->app->scoped(OrganisationResolver::class, function ($app): OrganisationResolver {
-            $resolver = $app['config']->get('pbac.organisation.resolver');
-
-            return $app->make($resolver);
-        });
-
         $this->app->scoped(DecisionCache::class);
         $this->app->scoped(PermissionResolver::class);
+        $this->app->scoped(PolicyStore::class);
         $this->app->scoped(RolePermissionQuery::class);
         $this->app->scoped(Authorizer::class, PbacAuthorizer::class);
         $this->app->scoped(PbacGate::class);
@@ -78,7 +91,7 @@ class PbacServiceProvider extends PackageServiceProvider
     public function packageBooted(): void
     {
         if ((bool) config('pbac.gate.enabled', true) && (bool) config('pbac.gate.before_hook_enabled', true)) {
-            Gate::before(fn ($user, string $ability, array $arguments): mixed => $this->app->make(PbacGate::class)->before($user, $ability, $arguments));
+            Gate::before(static fn (mixed $user, string $ability, array $arguments): mixed => app(PbacGate::class)->before($user, $ability, $arguments));
         }
 
         if ((bool) config('pbac.register_octane_reset_listener', false)) {
@@ -92,25 +105,14 @@ class PbacServiceProvider extends PackageServiceProvider
         $this->registerPermissionCacheInvalidation();
     }
 
-    /**
-     * Flush the per-request permission cache whenever a Permission row is created
-     * or deleted within the same process — protects against stale negative hits
-     * (e.g. a Gate::allows() returning false because we cached "doesn't exist"
-     * before someone called Permission::findOrCreate() in the same request).
-     */
     private function registerPermissionCacheInvalidation(): void
     {
         /** @var class-string<Model> $permissionModel */
         $permissionModel = (string) config('pbac.models.permission');
-
-        $flush = function () {
-            if ($this->app->resolved(PermissionResolver::class)) {
-                $this->app->make(PermissionResolver::class)->flush();
-            }
-        };
-
-        $permissionModel::created($flush);
-        $permissionModel::deleted($flush);
+        if (! is_a($permissionModel, Permission::class, true)) {
+            $permissionModel::saved(PermissionResolver::invalidateAfterWrite(...));
+            $permissionModel::deleted(PermissionResolver::invalidateAfterWrite(...));
+        }
     }
 
     /**
@@ -141,16 +143,11 @@ class PbacServiceProvider extends PackageServiceProvider
                 continue;
             }
 
-            Event::listen($event, fn (object $event): null => $this->resetScopedState());
+            Event::listen($event, static function (): void {
+                if (app()->resolved('pbac')) {
+                    app(PbacManager::class)->reset();
+                }
+            });
         }
-    }
-
-    private function resetScopedState(): null
-    {
-        if ($this->app->resolved('pbac')) {
-            $this->app->make('pbac')->reset();
-        }
-
-        return null;
     }
 }

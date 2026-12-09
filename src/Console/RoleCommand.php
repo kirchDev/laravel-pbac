@@ -7,6 +7,7 @@ namespace KirchDev\Pbac\Console;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use InvalidArgumentException;
 use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Traits\HasRoles;
@@ -15,15 +16,38 @@ abstract class RoleCommand extends Command
 {
     abstract protected function apply(Model $target, string $role, bool $global): void;
 
+    protected function onlyForRole(): ?string
+    {
+        if (! $this->input->hasParameterOption('--only-for-role', true)) {
+            return null;
+        }
+        $role = $this->option('only-for-role');
+        if (! is_string($role) || $role === '') {
+            throw new InvalidArgumentException('Pass a membership role name to --only-for-role.');
+        }
+
+        return $role;
+    }
+
     public function handle(): int
     {
         $role = $this->stringArgument('role');
-        $organisation = $this->option('organisation');
-        $organisation = is_string($organisation) && $organisation !== '' ? $organisation : null;
         $global = (bool) $this->option('global');
+        $type = $this->option('context-type');
+        $id = $this->option('context-id');
+        $context = null;
+        if ($global && ($type !== null || $id !== null) || ! $global && (! is_string($type) || ! is_string($id))) {
+            $this->components->error('Pass --global or both --context-type and --context-id.');
 
-        if (! $this->assertScopeIsExplicit($global, $organisation)) {
             return self::FAILURE;
+        }
+        if (is_string($type) && is_string($id)) {
+            $class = Relation::getMorphedModel($type) ?? $type;
+            if (! is_subclass_of($class, Model::class) || ! ($context = $class::query()->find($id))) {
+                $this->components->error("Context [{$type}:{$id}] could not be found.");
+
+                return self::FAILURE;
+            }
         }
 
         $target = $this->resolveTarget($this->stringArgument('identifier'));
@@ -33,14 +57,7 @@ abstract class RoleCommand extends Command
         }
 
         try {
-            if ($organisation !== null) {
-                app(PbacManager::class)->withOrganisation(
-                    $organisation,
-                    fn (): null => $this->applyAndReturnNull($target, $role, false),
-                );
-            } else {
-                $this->apply($target, $role, $global);
-            }
+            app(PbacManager::class)->inContext($context, fn () => $this->apply($target, $role, $global));
         } catch (InvalidArgumentException $exception) {
             // HasRoles refuses to resolve a role across scopes; surface that as an
             // exit code rather than a stack trace.
@@ -60,9 +77,6 @@ abstract class RoleCommand extends Command
      */
     private function renderRoles(Model $target): void
     {
-        $organisationEnabled = (bool) config('pbac.organisation.enabled', false);
-        $organisationForeignKey = (string) config('pbac.column_names.organisation_foreign_key', 'organisation_id');
-
         $roles = $this->currentRoles($target);
 
         if ($roles === []) {
@@ -76,18 +90,11 @@ abstract class RoleCommand extends Command
         foreach ($roles as $role) {
             $name = (string) $role->getAttribute('name');
 
-            if (! $organisationEnabled) {
-                $rows[] = [$name];
-
-                continue;
-            }
-
-            $organisationId = $role->getAttribute($organisationForeignKey);
-
-            $rows[] = [$name, $organisationId === null ? 'global' : (string) $organisationId];
+            $type = $role->getAttribute('context_type');
+            $rows[] = [$name, $type === null ? 'global' : $type.':'.$role->getAttribute('context_id')];
         }
 
-        $this->table($organisationEnabled ? ['Role', 'Scope'] : ['Role'], $rows);
+        $this->table(['Role', 'Scope'], $rows);
     }
 
     /**
@@ -111,48 +118,11 @@ abstract class RoleCommand extends Command
         return array_values($relation->get()->all());
     }
 
-    /**
-     * Scope is never inferred: a forgotten flag must not silently grant a global role.
-     */
-    private function assertScopeIsExplicit(bool $global, ?string $organisation): bool
-    {
-        if (! (bool) config('pbac.organisation.enabled', false)) {
-            if ($global || $organisation !== null) {
-                $this->components->error('Organisation scoping is disabled (pbac.organisation.enabled), so --global and --organisation do not apply. Drop the flag.');
-
-                return false;
-            }
-
-            return true;
-        }
-
-        if ($global && $organisation !== null) {
-            $this->components->error('Pass either --global or --organisation=<id>, not both.');
-
-            return false;
-        }
-
-        if (! $global && $organisation === null) {
-            $this->components->error('A scope is required: pass --global for a global role, or --organisation=<id> for an organisation-bound one.');
-
-            return false;
-        }
-
-        return true;
-    }
-
     private function stringArgument(string $key): string
     {
         $value = $this->argument($key);
 
         return is_string($value) ? $value : '';
-    }
-
-    private function applyAndReturnNull(Model $target, string $role, bool $global): null
-    {
-        $this->apply($target, $role, $global);
-
-        return null;
     }
 
     private function resolveTarget(string $identifier): ?Model

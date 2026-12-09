@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use KirchDev\Pbac\Authorization\PermissionResolver;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
@@ -20,41 +19,22 @@ it('exposes Role::permissions() as a BelongsToMany relation', function () {
         ->and($role->permissions->first()?->name)->toBe('posts.view');
 });
 
-it('promotes a role into the active organisation context via setCurrentOrganisation', function () {
-    $role = Role::findOrCreate('owner', organisationId: 42);
-
-    app(OrganisationResolver::class)->clearOrganisationId();
-    $role->setCurrentOrganisation();
-
-    expect(app(OrganisationResolver::class)->getOrganisationId())->toBe(42);
-});
-
-it('skips setCurrentOrganisation when org scoping is disabled', function () {
-    config()->set('pbac.organisation.enabled', false);
-
-    $role = Role::findOrCreate('global-only');
-    app(OrganisationResolver::class)->clearOrganisationId();
-    $role->setCurrentOrganisation();
-
-    expect(app(OrganisationResolver::class)->getOrganisationId())->toBeNull();
-});
-
 it('clears state through PbacManager::reset', function () {
     $user = User::query()->create(['name' => 'Reset', 'email' => 'reset-mgr@example.com']);
     $role = Role::findOrCreate('staff');
     $role->givePermissionTo('posts.view');
     $user->assignRole($role, global: true);
 
-    app(OrganisationResolver::class)->setOrganisationId(99);
+    Pbac::setContext(projectContext(99));
     $user->can('posts.view');
 
     expect(Pbac::lastDecision())->not->toBeNull()
-        ->and(Pbac::currentOrganisationId())->toBe(99);
+        ->and(Pbac::currentContexts()[0]->getKey())->toBe(99);
 
     Pbac::reset();
 
     expect(Pbac::lastDecision())->toBeNull()
-        ->and(Pbac::currentOrganisationId())->toBeNull();
+        ->and(Pbac::currentContexts())->toBe([]);
 });
 
 it('lets PermissionResolver::forget drop a single entry', function () {
@@ -78,12 +58,12 @@ it('rejects unpersisted models when constructing a ModelIdentifier', function ()
         ->toThrow(InvalidArgumentException::class, 'Target models must be persisted before they can be used for PBAC authorization.');
 });
 
-it('is a no-op when removeRoles is called without any arguments', function () {
+it('is a no-op when removeRoles is called without any roles', function () {
     $user = User::query()->create(['name' => 'NoOp', 'email' => 'noop@example.com']);
     $role = Role::findOrCreate('any');
     $user->assignRole($role, global: true);
 
-    $user->removeRoles();
+    $user->removeRoles(global: true);
 
     expect($user->roles()->count())->toBe(1);
 });
@@ -113,13 +93,18 @@ it('triggers the Octane reset listener flow when an event fires', function () {
 
     (new PbacServiceProvider(app()))->register()->boot();
 
-    // Resolve PbacManager so the listener's `resolved('pbac')` guard passes.
-    Pbac::withOrganisation(7, fn () => null);
-    app(OrganisationResolver::class)->setOrganisationId(7);
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $permission = Permission::findOrCreate('old-name');
+    $user->assignRole(Role::findOrCreate('reader')->givePermissionTo($permission), global: true);
+    expect($user->can('old-name'))->toBeTrue()->and($user->can('new-name'))->toBeFalse();
 
     // The reset listener ignores the event payload, so a bare instance (without
     // Octane's heavyweight constructor arguments) is enough to exercise the flow.
+    $permission->updateQuietly(['name' => 'new-name']);
     event((new ReflectionClass(RequestTerminated::class))->newInstanceWithoutConstructor());
 
-    expect(app(OrganisationResolver::class)->getOrganisationId())->toBeNull();
+    expect($user->can('old-name'))->toBeFalse()->and($user->can('new-name'))->toBeTrue();
+    Pbac::setContext(projectContext(7));
+    event((new ReflectionClass(RequestTerminated::class))->newInstanceWithoutConstructor());
+    expect(Pbac::currentContexts())->toBe([]);
 });

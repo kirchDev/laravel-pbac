@@ -40,5 +40,5 @@ it('reuses a cached decision instead of re-running the underlying query', functi
     DB::disableQueryLog();
 
     expect($second->allowed())->toBeTrue()
-        ->and($queries)->toBe([]);
+        ->and($queries)->toBeEmpty();
 });

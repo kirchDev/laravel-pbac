@@ -6,7 +6,6 @@ use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Models\RoleAssignment;
 use KirchDev\Pbac\Models\RolePermission;
-use KirchDev\Pbac\Organisation\DefaultOrganisationResolver;
 
 return [
 
@@ -30,9 +29,14 @@ return [
         'permission' => Permission::class,
         'role_assignment' => RoleAssignment::class,
         'role_permission' => RolePermission::class,
-        'organisation' => null,
         'default_model' => null,
     ],
+
+    // Short names for application classes implementing PermissionCondition.
+    'conditions' => [],
+
+    // Short names for application classes implementing AccessPolicy.
+    'policies' => [],
 
     /*
     |--------------------------------------------------------------------------
@@ -50,6 +54,9 @@ return [
         'permissions' => 'permissions',
         'role_has_permissions' => 'role_has_permissions',
         'model_has_roles' => 'model_has_roles',
+        'policies' => 'policies',
+        'policy_has_permissions' => 'policy_has_permissions',
+        'assignment_locks' => 'pbac_assignment_locks',
     ],
 
     /*
@@ -68,7 +75,6 @@ return [
         'permission_pivot_key' => null,
         'model_morph_key' => 'model_id',
         'target_morph_key' => 'target_id',
-        'organisation_foreign_key' => 'organisation_id',
     ],
 
     /*
@@ -88,23 +94,6 @@ return [
         'primary_key_type' => 'id',
         'model_morph_key_type' => 'id',
         'target_morph_key_type' => 'id',
-        'organisation_key_type' => 'id',
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Organisation Context
-    |--------------------------------------------------------------------------
-    |
-    | When enabled, roles may be bound to a current organisation via the
-    | configured organisation foreign key on the roles table. A null value
-    | represents a global role.
-    |
-    */
-
-    'organisation' => [
-        'enabled' => false,
-        'resolver' => DefaultOrganisationResolver::class,
     ],
 
     /*
@@ -146,8 +135,9 @@ return [
     |--------------------------------------------------------------------------
     |
     | PBAC integrates with Laravel's authorization layer so applications can use
-    | $user->can(...), Gate::allows(...), and Gate::inspect(...). By default,
-    | PBAC only handles abilities that exist as permissions.
+    | $user->can(...), Gate::allows(...), and Gate::inspect(...). An applicable
+    | all-permission policy can deny an unknown ability. Otherwise, unknown
+    | abilities fall back to Laravel when both fallback settings are true.
     |
     */
 
@@ -178,7 +168,6 @@ return [
     */
 
     'trace' => [
-        'enabled' => false,
         'redact' => null,
         'log' => [
             'enabled' => false,
@@ -186,23 +175,6 @@ return [
             'level' => 'info',
             'on' => 'deny',
         ],
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Cache
-    |--------------------------------------------------------------------------
-    |
-    | Request-scoped decision caching keeps repeated authorization checks cheap
-    | without leaking decisions across users or long-running workers. Persistent
-    | cache keys are reserved for role and permission lookups.
-    |
-    */
-
-    'cache' => [
-        'decision_store' => 'request',
-        'key' => 'pbac.cache',
-        'store' => 'default',
     ],
 
 ];

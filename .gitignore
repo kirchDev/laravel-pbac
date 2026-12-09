@@ -1,5 +1,5 @@
 # region gitignore-sync
-# stacks: core, git, node, php, vscode, intellij, macos, windows, linux, agents
+# stacks: core, git, node, php, vscode, intellij, macos, windows, linux, agents, nuxt
 # ─────────────────────────────────────────
 
 # region core@v1
@@ -96,7 +96,17 @@ $RECYCLE.BIN/
 .claude/worktrees/
 # endregion
 
+# region nuxt@v1
+.nuxt
+.output
+.nitro
+.data
+# endregion
+
 # endregion
 
 /node_modules
 /composer.lock
+
+# `pnpm preview` in apps/www, Cloudflare's local server.
+.wrangler

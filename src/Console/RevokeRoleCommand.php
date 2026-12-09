@@ -12,7 +12,9 @@ final class RevokeRoleCommand extends RoleCommand
         {identifier : Identifier of the target model}
         {role : Name of the role}
         {--global : Target the global role}
-        {--organisation= : Target the role bound to this organisation}
+        {--context-type= : Context model class or morph alias}
+        {--context-id= : Context model primary key}
+        {--only-for-role= : Remove only the assignment restricted to this membership role}
         {--model= : Fully qualified target model class (overrides pbac.models.default_model and the auth provider model)}
         {--column= : Column to look the identifier up on (defaults to the primary key)}
     ';
@@ -23,8 +25,15 @@ final class RevokeRoleCommand extends RoleCommand
     {
         // resolveTarget() rejects targets without the HasRoles trait; method_exists
         // carries that guarantee into static analysis.
-        if (method_exists($target, 'removeRole')) {
+        if (! method_exists($target, 'removeRole')) {
+            return;
+        }
+
+        $onlyForRole = $this->onlyForRole();
+        if ($onlyForRole === null) {
             $target->removeRole($role, $global);
+        } else {
+            $target->removeRole($role, $global, onlyForRole: $onlyForRole);
         }
     }
 }

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
+use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\User;
@@ -13,20 +13,19 @@ it('does not ship direct model permission assignments', function () {
     expect(Schema::hasTable('model_has_permissions'))->toBeFalse();
 });
 
-it('authorizes global and organisation scoped roles through Laravel can', function () {
-    $resolver = app(OrganisationResolver::class);
+it('authorizes global and context-specific roles through Laravel can', function () {
     $user = User::query()->create(['name' => 'User A', 'email' => 'a@example.com']);
 
     $superadmin = Role::findOrCreate('superadmin');
     $superadmin->givePermissionTo('support_panel.access');
 
-    $ownerA = Role::findOrCreate('owner', organisationId: 1);
+    $ownerA = Role::findOrCreate('owner', projectContext(1));
     $ownerA->givePermissionTo('organisation.members.invite');
 
-    $user->assignRole($superadmin);
-    $user->assignRole($ownerA);
+    $user->assignRole($superadmin, global: true);
+    $user->assignRole($ownerA, context: projectContext(1));
 
-    $resolver->setOrganisationId(1);
+    Pbac::setContext(projectContext(1));
 
     expect($user->can('support_panel.access'))->toBeTrue()
         ->and($user->can('organisation.members.invite'))->toBeTrue()
@@ -35,7 +34,7 @@ it('authorizes global and organisation scoped roles through Laravel can', functi
             'support_panel.access',
         ]);
 
-    $resolver->setOrganisationId(2);
+    Pbac::setContext(projectContext(2));
 
     expect($user->can('support_panel.access'))->toBeTrue()
         ->and($user->can('organisation.members.invite'))->toBeFalse()
@@ -43,7 +42,7 @@ it('authorizes global and organisation scoped roles through Laravel can', functi
             'support_panel.access',
         ]);
 
-    $resolver->clearOrganisationId();
+    Pbac::setContext(null);
 
     expect($user->can('support_panel.access'))->toBeTrue()
         ->and($user->can('organisation.members.invite'))->toBeFalse()
@@ -53,21 +52,20 @@ it('authorizes global and organisation scoped roles through Laravel can', functi
 });
 
 it('matches target specific role permission grants by model morph type and primary key', function () {
-    $resolver = app(OrganisationResolver::class);
     $user = User::query()->create(['name' => 'User B', 'email' => 'b@example.com']);
     $projectE = Project::query()->create(['name' => 'Project E']);
     $projectR = Project::query()->create(['name' => 'Project R']);
     $projectA = Project::query()->create(['name' => 'Project A']);
 
-    $member = Role::findOrCreate('member', organisationId: 1);
-    $editor = Role::findOrCreate('editor_projects_e_and_r', organisationId: 1);
+    $member = Role::findOrCreate('member', projectContext(1));
+    $editor = Role::findOrCreate('editor_projects_e_and_r', projectContext(1));
     $editor->givePermissionTo('projects.view', $projectE);
     $editor->givePermissionTo('projects.view', $projectR);
 
-    $user->assignRole($member);
-    $user->assignRole($editor);
+    $user->assignRole($member, context: projectContext(1));
+    $user->assignRole($editor, context: projectContext(1));
 
-    $resolver->setOrganisationId(1);
+    Pbac::setContext(projectContext(1));
 
     expect($user->can('projects.view', $projectE))->toBeTrue()
         ->and($user->can('projects.view', $projectR))->toBeTrue()
@@ -77,16 +75,15 @@ it('matches target specific role permission grants by model morph type and prima
 });
 
 it('lets targetless grants apply broadly inside the active role context', function () {
-    $resolver = app(OrganisationResolver::class);
     $user = User::query()->create(['name' => 'User C', 'email' => 'c@example.com']);
     $projectE = Project::query()->create(['name' => 'Project E']);
     $projectR = Project::query()->create(['name' => 'Project R']);
 
-    $owner = Role::findOrCreate('owner', organisationId: 1);
+    $owner = Role::findOrCreate('owner', projectContext(1));
     $owner->givePermissionTo('projects.view');
 
-    $user->assignRole($owner);
-    $resolver->setOrganisationId(1);
+    $user->assignRole($owner, context: projectContext(1));
+    Pbac::setContext(projectContext(1));
 
     expect($user->can('projects.view', $projectE))->toBeTrue()
         ->and($user->can('projects.view', $projectR))->toBeTrue()
@@ -104,13 +101,12 @@ it('falls back to normal Laravel gates for unmanaged abilities', function () {
 });
 
 it('resets the request decision cache after role permission mutations', function () {
-    $resolver = app(OrganisationResolver::class);
     $user = User::query()->create(['name' => 'User F', 'email' => 'f@example.com']);
     $project = Project::query()->create(['name' => 'Project F']);
-    $owner = Role::findOrCreate('owner', organisationId: 1);
+    $owner = Role::findOrCreate('owner', projectContext(1));
 
-    $user->assignRole($owner);
-    $resolver->setOrganisationId(1);
+    $user->assignRole($owner, context: projectContext(1));
+    Pbac::setContext(projectContext(1));
 
     expect($user->can('projects.view', $project))->toBeFalse();
 

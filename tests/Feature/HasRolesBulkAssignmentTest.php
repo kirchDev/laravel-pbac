@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use KirchDev\Pbac\Contracts\OrganisationResolver;
+use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
@@ -15,15 +15,15 @@ it('assigns multiple roles in a single call', function () {
     $user->assignRoles($editor, 'reviewer', global: true);
 
     expect($user->hasRole('editor', global: true))->toBeTrue()
-        ->and($user->hasRole($reviewer))->toBeTrue();
+        ->and($user->hasRole($reviewer, global: true))->toBeTrue();
 });
 
-it('is a no-op when assignRoles is called with no arguments', function () {
+it('is a no-op when assignRoles is called with no role arguments', function () {
     $user = User::query()->create(['name' => 'Bulk B', 'email' => 'bulk-b@example.com']);
 
     Role::findOrCreate('editor');
 
-    $user->assignRoles();
+    $user->assignRoles(global: true);
 
     expect($user->roles()->count())->toBe(0);
 });
@@ -45,33 +45,21 @@ it('removes multiple roles in a single call', function () {
     $reviewer = Role::findOrCreate('reviewer');
     $auditor = Role::findOrCreate('auditor');
 
-    $user->assignRoles($editor, $reviewer, $auditor);
+    $user->assignRoles($editor, $reviewer, $auditor, global: true);
     $user->removeRoles('editor', $reviewer, global: true);
 
     expect($user->hasRole('editor', global: true))->toBeFalse()
-        ->and($user->hasRole($reviewer))->toBeFalse()
-        ->and($user->hasRole($auditor))->toBeTrue();
+        ->and($user->hasRole($reviewer, global: true))->toBeFalse()
+        ->and($user->hasRole($auditor, global: true))->toBeTrue();
 });
 
-it('syncs the entire role set when no scope applies', function (bool $organisationsEnabled) {
-    $user = User::query()->create(['name' => 'Bulk E', 'email' => 'bulk-e@example.com']);
+it('requires an explicitly global scope to clear assignments without an active context', function () {
+    $user = User::create(['name' => 'Bulk E', 'email' => 'bulk-e@example.com']);
+    $user->assignRole(Role::findOrCreate('reviewer'), global: true);
 
-    $editor = Role::findOrCreate('editor', 1);
-    $reviewer = Role::findOrCreate('reviewer');
-    $auditor = Role::findOrCreate('auditor');
-
-    $user->assignRoles($editor, $reviewer);
-    config(['pbac.organisation.enabled' => $organisationsEnabled]);
-    app(OrganisationResolver::class)->setOrganisationId($organisationsEnabled ? null : 1);
-    $user->syncRoles([$reviewer, $auditor]);
-
-    expect($user->hasRole($editor))->toBeFalse()
-        ->and($user->hasRole($reviewer))->toBeTrue()
-        ->and($user->hasRole($auditor))->toBeTrue();
-})->with([
-    'no active organisation' => [true],
-    'organisations disabled' => [false],
-]);
+    expect(fn () => $user->syncRoles([]))->toThrow(InvalidArgumentException::class)
+        ->and($user->hasRole('reviewer', global: true))->toBeTrue();
+});
 
 it('detaches every role when syncRoles receives an empty iterable', function () {
     $user = User::query()->create(['name' => 'Bulk F', 'email' => 'bulk-f@example.com']);
@@ -79,37 +67,36 @@ it('detaches every role when syncRoles receives an empty iterable', function () 
     $editor = Role::findOrCreate('editor');
     $reviewer = Role::findOrCreate('reviewer');
 
-    $user->assignRoles($editor, $reviewer);
-    $user->syncRoles([]);
+    $user->assignRoles($editor, $reviewer, global: true);
+    $user->syncRoles([], global: true);
 
     expect($user->roles()->count())->toBe(0);
 });
 
 it('replaces only roles in the selected scope', function (bool $global, bool $clear, array $expected) {
     $user = User::query()->create(['name' => 'Member', 'email' => 'member@example.com']);
-    $user->assignRoles(Role::findOrCreate('editor', 1), Role::findOrCreate('owner', 2), Role::findOrCreate('support'));
-    Role::findOrCreate('viewer', $global ? null : 1);
-    $outside = Role::findOrCreate('outside', 2);
-    app(OrganisationResolver::class)->setOrganisationId(1);
+    $user->assignRole(Role::findOrCreate('editor', projectContext(1)), context: projectContext(1));
+    $user->assignRole(Role::findOrCreate('owner', projectContext(2)), context: projectContext(2));
+    $user->assignRole(Role::findOrCreate('support'), global: true);
+    Role::findOrCreate('viewer', $global ? null : projectContext(1));
+    Pbac::setContext(projectContext(1));
 
-    $user->syncRoles($clear ? [] : ['viewer', $outside], global: $global);
+    $user->syncRoles($clear ? [] : ['viewer'], global: $global);
 
     expect($user->roles()->orderBy('name')->pluck('name')->all())->toBe($expected);
 })->with([
-    'replace organisation roles' => [false, false, ['owner', 'support', 'viewer']],
-    'clear organisation roles' => [false, true, ['owner', 'support']],
+    'replace context roles' => [false, false, ['owner', 'support', 'viewer']],
+    'clear context roles' => [false, true, ['owner', 'support']],
     'replace global roles' => [true, false, ['editor', 'owner', 'viewer']],
     'clear global roles' => [true, true, ['editor', 'owner']],
 ]);
 
-it('resolves bulk role names against the active organisation scope', function () {
-    $resolver = app(OrganisationResolver::class);
+it('resolves bulk role names against the active model context', function () {
     $user = User::query()->create(['name' => 'Bulk G', 'email' => 'bulk-g@example.com']);
 
-    $ownerOrgOne = Role::findOrCreate('owner', organisationId: 1);
-    Role::findOrCreate('owner', organisationId: 2);
+    $ownerOrgOne = Role::findOrCreate('owner', projectContext(1));
 
-    $resolver->setOrganisationId(1);
+    Pbac::setContext(projectContext(1));
 
     $user->assignRoles('owner');
 

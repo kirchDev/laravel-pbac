@@ -1,0 +1,91 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KirchDev\Pbac\Authorization;
+
+use Illuminate\Database\Eloquent\Model;
+use KirchDev\Pbac\Decision\Decision;
+use KirchDev\Pbac\Decision\DecisionTrace;
+use KirchDev\Pbac\Support\ModelIdentifier;
+use stdClass;
+use Throwable;
+
+final readonly class PolicyEvaluator
+{
+    public function __construct(private PolicyStore $store, private PermissionResolver $permissions) {}
+
+    /**
+     * @param  array<int|string, mixed>  $arguments
+     * @param  list<Model>  $contexts
+     * @param  array<string, ModelIdentifier>  $activeIds
+     * @param  array<string, ModelIdentifier>|null  $recordContexts
+     */
+    public function inspect(mixed $user, string $ability, array $arguments, array $contexts, ?ModelIdentifier $recordId, ?Model $record, array $activeIds, ?array $recordContexts): ?Decision
+    {
+        $entries = $this->store->enabledEntries();
+        if ($entries === []) {
+            return null;
+        }
+
+        $permission = $this->permissions->resolve($ability);
+        $permissionId = $permission === null ? null : ModelIdentifier::persistedKey($permission);
+        $audience = $user === null ? 'guests' : 'users';
+        $allowed = null;
+        $recordKey = $recordId?->key();
+        foreach ($entries as $entry) {
+            if ($entry->applies_to !== 'all' && $entry->applies_to !== $audience) {
+                continue;
+            }
+            if (! $entry->all_permissions && ($permissionId === null || ! isset($entry->permissions[$permissionId]))) {
+                continue;
+            }
+            $global = $entry->context_type === null && $entry->context_id === null;
+            $allowsInContext = $global;
+            if (! $global) {
+                if ($entry->context_type === null || $entry->context_id === null) {
+                    continue;
+                }
+                $scope = ModelIdentifier::keyFor($entry->context_type, (string) $entry->context_id);
+                $active = isset($activeIds[$scope]);
+                $owned = isset($recordContexts[$scope]);
+                if (! $active && ! $owned && $scope !== $recordKey) {
+                    continue;
+                }
+                $allowsInContext = $active && ($recordContexts !== null
+                    ? $owned
+                    : $recordId === null || $recordId->type !== $entry->context_type || $scope === $recordKey);
+            }
+
+            try {
+                $class = $this->store->registeredClass($entry->name);
+                $result = app($class)->decide($user, $ability, $contexts, $record, $arguments);
+            } catch (Throwable) {
+                $result = false;
+            }
+
+            if ($result === false) {
+                return Decision::deny('pbac.policy_denied', $this->trace('policy_denied', $entry));
+            }
+
+            if ($result === true
+                && ($user === null || $user instanceof Model)
+                && $permissionId !== null
+                && $allowsInContext) {
+                $allowed ??= $entry;
+            }
+        }
+
+        return $allowed === null ? null : Decision::allow('pbac.policy_allowed', $this->trace('policy_allowed', $allowed));
+    }
+
+    private function trace(string $step, stdClass $entry): DecisionTrace
+    {
+        return (new DecisionTrace)->add($step, [
+            'id' => $entry->id,
+            'name' => $entry->name,
+            'context_type' => $entry->context_type,
+            'context_id' => $entry->context_id,
+        ]);
+    }
+}

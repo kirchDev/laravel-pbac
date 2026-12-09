@@ -16,11 +16,6 @@ beforeEach(function () {
         'model_has_roles' => 'pbac_model_has_roles',
     ]);
 
-    Schema::dropIfExists('model_has_roles');
-    Schema::dropIfExists('role_has_permissions');
-    Schema::dropIfExists('permissions');
-    Schema::dropIfExists('roles');
-
     $this->artisan('migrate:fresh')->run();
     $this->migratePackageMigrations();
 
@@ -83,7 +78,6 @@ function edgeOptions(array $overrides = []): SpatieMigrationOptions
             'permission_pivot' => 'permission_id',
             'model_morph' => 'model_id',
             'target_morph' => 'target_id',
-            'organisation' => 'organisation_id',
         ],
         teamColumn: 'team_id',
         guardFilter: null,

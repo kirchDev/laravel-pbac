@@ -5,7 +5,7 @@ parameters:
     level: 7
     paths:
         - src
-        - database/migrations
+        - database
         - tests/Fixtures
     parallel:
         maximumNumberOfProcesses: 1

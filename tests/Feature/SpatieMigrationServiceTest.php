@@ -16,11 +16,6 @@ beforeEach(function () {
         'model_has_roles' => 'pbac_model_has_roles',
     ]);
 
-    Schema::dropIfExists('model_has_roles');
-    Schema::dropIfExists('role_has_permissions');
-    Schema::dropIfExists('permissions');
-    Schema::dropIfExists('roles');
-
     $this->artisan('migrate:fresh')->run();
     $this->migratePackageMigrations();
 
@@ -76,7 +71,6 @@ function buildServiceOptions(array $overrides = []): SpatieMigrationOptions
             'permission_pivot' => 'permission_id',
             'model_morph' => 'model_id',
             'target_morph' => 'target_id',
-            'organisation' => 'organisation_id',
         ],
         teamColumn: $overrides['teamColumn'] ?? 'team_id',
         guardFilter: $overrides['guardFilter'] ?? null,
@@ -127,7 +121,6 @@ it('returns guard_against_overlap when source and target tables collide', functi
             'permission_pivot' => 'permission_id',
             'model_morph' => 'model_id',
             'target_morph' => 'target_id',
-            'organisation' => 'organisation_id',
         ],
     );
 

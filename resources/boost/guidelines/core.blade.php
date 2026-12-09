@@ -1,6 +1,6 @@
 # Laravel PBAC
 
-`kirchdev/laravel-pbac` adds policy-based access control: roles, permissions, organisation scoping,
+`kirchdev/laravel-pbac` adds policy-based access control: roles, permissions, model contexts,
 native `Gate` integration and a request-scoped decision cache. Everything is configured in
 `config/pbac.php`.
 
@@ -17,19 +17,18 @@ native `Gate` integration and a request-scoped decision cache. Everything is con
 ## Checking abilities
 - Check through Laravel: `$user->can('posts.update')`, `Gate::allows(...)`, `Gate::inspect(...)`.
   PBAC answers via a `Gate::before` hook. Never read `model_has_roles` / `role_has_permissions`
-  directly to decide access.
-- An ability with **no matching `Permission` row is not a denial**. PBAC returns "not my ability" and
-  Laravel falls back to its own gates and policies — see `pbac.gate.manage_existing_permissions_only`
-  and `pbac.gate.fallback_to_laravel_gates`.
+  directly to decide access. Use `permissionNames()` to report role grants.
+- Registered access policies run on every check, including for guests. A denial takes priority over
+  any policy allowance or role grant, including denials scoped to a context that is only active
+  or only named by the record. For an ability without a `Permission` row, only denials from
+  all-permission entries apply. If none denies, Laravel handles the unknown ability when both
+  `manage_existing_permissions_only` and `fallback_to_laravel_gates` are enabled.
 
-## Organisation scope
-- Never set the organisation on the resolver by hand. Wrap the checks instead:
-  `Pbac::withOrganisation($organisation->id, fn () => $user->can('members.invite'))` and
-  `Pbac::withoutOrganisation(fn () => $user->can('admin.impersonate'))`. Both reset the decision
-  cache on enter *and* exit, which is what stops decisions bleeding across tenants.
-- While scoping is enabled, mutating a role **by name** refuses to resolve a global role unless the
-  intent is explicit: `$user->assignRole('superadmin', global: true)` (same for `removeRole`,
-  `syncRoles`, `hasRole`).
+## Model contexts
+- Use `Pbac::inContext([$team, $project], fn () => $user->can('posts.update', $post))` for one block. Both `inContext()` and `setContext()` accept a model, a list of models or `null`. Each change resets the decision cache.
+- Create scoped roles with the persisted context model, for example `$roleModel::findOrCreate('editor', $project)`. When several contexts are active, pass one explicitly for changes to assignments and for `hasRole()`. Pass `global: true` to select global roles.
+- Implement `KirchDev\Pbac\Contracts\HasPbacContext` on records that have owning contexts. Return one model or a list from `pbacContext()`. Scoped role grants and policy allowances require a matching active and record context. An empty list or `null` leaves global grants available.
+- Conditions and policies receive the full active context list. `Pbac::currentContexts()` returns that list and `permissionNames()` reports untargeted role grants across active contexts and globally.
 
 ## Extending it
 - Resolve the models through `config('pbac.models.role')`, `...permission`, `...role_assignment`,
@@ -45,7 +44,5 @@ native `Gate` integration and a request-scoped decision cache. Everything is con
   `{{ '@'.'extends' }} Role<Permission, RolePermission>` on a model override, naming your own
   classes — `roles()` and `permissions()` then keep them. Never add an annotation purely
   to narrow a type.
-- Custom tenancy implements `KirchDev\Pbac\Contracts\OrganisationResolver` and is wired via
-  `pbac.organisation.resolver`.
 - Bind any PBAC-adjacent service as `scoped`, not `singleton` (Octane keeps workers alive), and let
   it implement `KirchDev\Pbac\Contracts\Resettable` when it caches anything per request.

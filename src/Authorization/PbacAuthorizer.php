@@ -7,50 +7,72 @@ namespace KirchDev\Pbac\Authorization;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Log;
 use KirchDev\Pbac\Contracts\Authorizer;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
+use KirchDev\Pbac\Contracts\HasPbacContext;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
-// PermissionResolver lives in the same namespace; no extra import.
+use KirchDev\Pbac\Support\DatabaseTransactions;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\Target;
+use Throwable;
 
 final class PbacAuthorizer implements Authorizer
 {
     public function __construct(
-        private readonly OrganisationResolver $organisationResolver,
         private readonly DecisionCache $cache,
         private readonly RolePermissionQuery $rolePermissionQuery,
         private readonly PbacManager $manager,
         private readonly PermissionResolver $permissions,
+        private readonly PolicyEvaluator $policies,
     ) {}
 
     public function inspect(mixed $actor, string $ability, array $arguments = []): ?Decision
     {
-        $target = Target::fromArguments($arguments);
-        $cacheKey = $this->cacheKey($actor, $ability, $target);
+        $record = Target::modelFromArguments($arguments);
+        $target = $record === null ? null : ModelIdentifier::fromModel($record);
+        $contexts = $this->manager->currentContexts();
+        try {
+            $activeIds = ModelIdentifier::index($contexts);
+            $recordContexts = $record instanceof HasPbacContext ? $this->recordContexts($record) : null;
+            $effectiveContexts = $recordContexts === null ? $activeIds : array_intersect_key($activeIds, $recordContexts);
+            $policy = $this->policies->inspect($actor, $ability, $arguments, $contexts, $target, $record, $activeIds, $recordContexts);
+        } catch (Throwable) {
+            $policy = Decision::deny('pbac.policy_denied', (new DecisionTrace)->add('policy_load_failed'));
+        }
+        if ($policy !== null) {
+            $this->remember($policy);
+            $this->logDecision($actor, $ability, $policy);
 
-        if ($this->cache->has($cacheKey)) {
+            return $policy;
+        }
+
+        $cacheKey = $this->cacheKey($actor, $ability, $target, $effectiveContexts);
+
+        $cacheable = ! DatabaseTransactions::active();
+        if ($cacheable && $this->cache->has($cacheKey)) {
             $decision = $this->cache->get($cacheKey);
             $this->remember($decision);
 
             return $decision;
         }
 
-        $decision = $this->inspectFresh($actor, $ability, $target);
-        $this->cache->put($cacheKey, $decision);
+        $decision = $this->inspectFresh($actor, $ability, $record, $effectiveContexts, $cacheable);
+        if ($cacheable) {
+            $this->cache->put($cacheKey, $decision);
+        }
         $this->remember($decision);
         $this->logDecision($actor, $ability, $decision);
 
         return $decision;
     }
 
-    private function inspectFresh(mixed $actor, string $ability, ?ModelIdentifier $target): ?Decision
+    /** @param array<string, ModelIdentifier> $contexts */
+    private function inspectFresh(mixed $actor, string $ability, ?Model $record, array $contexts, bool &$cacheable): ?Decision
     {
         $trace = new DecisionTrace;
 
-        if (! $actor instanceof Model) {
+        if ($actor !== null && ! $actor instanceof Model) {
             return Decision::deny('pbac.actor_not_model', $trace->add('actor_not_model'));
         }
 
@@ -64,7 +86,11 @@ final class PbacAuthorizer implements Authorizer
                 : Decision::deny('pbac.permission_not_found', $trace);
         }
 
-        $rolePermissionAllowed = $this->rolePermissionAllows($actor, $permission, $target, $trace);
+        $rolePermissionAllowed = $actor instanceof Model && $this->rolePermissionQuery->actorHasPermission($actor, $permission, $record, trace: $trace, cacheable: $cacheable, effectiveContexts: $contexts);
+        $trace->add('role_permission_query', [
+            'allowed' => $rolePermissionAllowed,
+            'targeted' => $record !== null,
+        ]);
 
         if ($rolePermissionAllowed) {
             return Decision::allow('pbac.role_permission_allowed', $trace->add('role_permission_allowed'));
@@ -76,18 +102,6 @@ final class PbacAuthorizer implements Authorizer
     private function permission(string $ability): ?Model
     {
         return $this->permissions->resolve($ability);
-    }
-
-    private function rolePermissionAllows(Model $actor, Model $permission, ?ModelIdentifier $target, DecisionTrace $trace): bool
-    {
-        $allowed = $this->rolePermissionQuery->actorHasPermission($actor, $permission, $target);
-
-        $trace->add('role_permission_query', [
-            'allowed' => $allowed,
-            'targeted' => $target !== null,
-        ]);
-
-        return $allowed;
     }
 
     private function remember(?Decision $decision): void
@@ -118,23 +132,32 @@ final class PbacAuthorizer implements Authorizer
             'reason' => $decision->reason(),
             'ability' => $ability,
             'actor' => $actor instanceof Model
-                ? $actor->getMorphClass().':'.$actor->getKey()
+                ? $actor->getMorphClass().':'.ModelIdentifier::persistedKey($actor)
                 : get_debug_type($actor),
-            'organisation_id' => $this->organisationResolver->getOrganisationId(),
+            'contexts' => rescue(fn () => array_values(ModelIdentifier::index($this->manager->currentContexts())), report: false),
             'trace' => $decision->trace()->visible(),
         ]);
     }
 
-    private function cacheKey(mixed $actor, string $ability, ?ModelIdentifier $target): string
+    /** @return array<string, ModelIdentifier> */
+    private function recordContexts(HasPbacContext $record): array
+    {
+        $contexts = $record->pbacContext();
+
+        return ModelIdentifier::index(is_array($contexts) ? $contexts : ($contexts === null ? [] : [$contexts]));
+    }
+
+    /** @param array<string, ModelIdentifier> $contexts */
+    private function cacheKey(mixed $actor, string $ability, ?ModelIdentifier $target, array $contexts): string
     {
         $actorKey = $actor instanceof Model
-            ? $actor->getMorphClass().':'.$actor->getKey()
+            ? $actor->getMorphClass().':'.ModelIdentifier::persistedKey($actor)
             : get_debug_type($actor);
 
         $payload = json_encode([
             'actor' => $actorKey,
             'ability' => $ability,
-            'organisation' => $this->organisationResolver->getOrganisationId(),
+            'contexts' => array_keys($contexts),
             'target' => $target === null ? null : [$target->type, $target->id],
         ], JSON_THROW_ON_ERROR);
 

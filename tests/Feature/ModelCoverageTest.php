@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\ModelNotFoundException;
-use KirchDev\Pbac\Contracts\OrganisationResolver;
+use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Models\RolePermission;
@@ -44,10 +44,10 @@ describe('Role model', function () {
         expect((new Role)->getTable())->toBe('roles');
     });
 
-    it('finds a role by name in the active organisation scope', function () {
-        $role = Role::findOrCreate('owner', organisationId: 7);
+    it('finds a role by name in its context type', function () {
+        $role = Role::findOrCreate('owner', projectContext(1));
 
-        expect(Role::findByName('owner', 7)->getKey())->toBe($role->getKey());
+        expect(Role::findByName('owner', projectContext(1))->getKey())->toBe($role->getKey());
     });
 
     it('throws ModelNotFoundException when findByName misses', function () {
@@ -103,20 +103,20 @@ describe('RolePermission pivot', function () {
 });
 
 describe('hasRole isFillable + integration', function () {
-    it('treats the organisation_foreign_key as fillable on Role', function () {
-        $role = new Role(['name' => 'fillable-test', 'organisation_id' => 99]);
+    it('treats the context type as fillable on Role', function () {
+        $role = new Role(['name' => 'fillable-test', 'context_type' => Project::class]);
 
-        expect($role->organisation_id)->toBe(99);
+        expect($role->context_type)->toBe(Project::class);
     });
 
-    it('still finds roles after the user resets the organisation resolver', function () {
+    it('excludes typed roles after the user clears the context', function () {
         $user = User::query()->create(['name' => 'Reset', 'email' => 'reset@example.com']);
-        Role::findOrCreate('staff', organisationId: 1);
+        Role::findOrCreate('staff', projectContext(1));
 
-        app(OrganisationResolver::class)->setOrganisationId(1);
+        Pbac::setContext(projectContext(1));
         $user->assignRole('staff');
 
-        app(OrganisationResolver::class)->clearOrganisationId();
+        Pbac::setContext(null);
 
         expect($user->hasRole('staff'))->toBeFalse(); // out of scope, lenient
     });

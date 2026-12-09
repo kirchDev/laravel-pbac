@@ -45,7 +45,7 @@ If the report is **declined** (e.g. behaviour is intentional, out of scope, or a
 In scope:
 
 - The `kirchdev/laravel-pbac` Composer package source code (`src/`, `config/`, `database/migrations/`).
-- Documented APIs (`HasRoles` trait, `PbacManager`, `Gate` integration, `OrganisationResolver` contract).
+- Documented APIs (`HasRoles` trait, `PbacManager`, `Gate` integration, `HasPbacContext` contract).
 - Default configuration values shipped in `config/pbac.php`.
 
 Out of scope:

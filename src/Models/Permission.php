@@ -6,7 +6,9 @@ namespace KirchDev\Pbac\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
-use KirchDev\Pbac\Authorization\DecisionCache;
+use KirchDev\Pbac\Authorization\PermissionResolver;
+use KirchDev\Pbac\Relations\RolePermissionRelation;
+use KirchDev\Pbac\Support\ModelIdentifier;
 
 /**
  * @template TRoleModel of Role = Role
@@ -21,10 +23,14 @@ class Permission extends Model
         'name',
     ];
 
-    protected static function booted(): void
+    protected function fireModelEvent($event, $halt = true)
     {
-        static::saved(fn (): null => self::resetPbacDecisionCache());
-        static::deleted(fn (): null => self::resetPbacDecisionCache());
+        // Eloquent reaches these completed writes even when the dispatcher is muted.
+        if (in_array($event, ['created', 'updated', 'deleted'], true)) {
+            PermissionResolver::invalidateAfterWrite($this);
+        }
+
+        return parent::fireModelEvent($event, $halt);
     }
 
     public function getTable(): string
@@ -46,9 +52,15 @@ class Permission extends Model
         /** @var class-string<TRolePermissionModel> $rolePermissionModel */
         $rolePermissionModel = config('pbac.models.role_permission', RolePermission::class);
 
-        return $this->belongsToMany($roleModel, $table, $permissionPivot, $rolePivot)
+        $role = $this->newRelatedInstance($roleModel);
+        $relation = new RolePermissionRelation(
+            $role->newQuery(), ModelIdentifier::relationParent($this), $table,
+            $permissionPivot, $rolePivot, $this->getKeyName(), $role->getKeyName(), __FUNCTION__,
+        );
+
+        return $relation
             ->using($rolePermissionModel)
-            ->withPivot(['target_type', $targetMorphKey]);
+            ->withPivot(['target_type', $targetMorphKey, 'condition']);
     }
 
     public static function findOrCreate(string $name): static
@@ -69,12 +81,5 @@ class Permission extends Model
             ->firstOrFail();
 
         return $permission;
-    }
-
-    private static function resetPbacDecisionCache(): null
-    {
-        app(DecisionCache::class)->reset();
-
-        return null;
     }
 }
