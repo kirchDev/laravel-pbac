@@ -1,5 +1,75 @@
 # Changelog
 
+## [0.8.0](https://github.com/kirchDev/laravel-pbac/compare/v0.7.2...v0.8.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* bind roles to individual context models
+* Replace organisation roles and resolver APIs with model contexts.
+
+### Features
+
+* bind roles to individual context models ([a5544dd](https://github.com/kirchDev/laravel-pbac/commit/a5544dd66e6a9825cd8215efd08806bca4135c20)), closes [#88](https://github.com/kirchDev/laravel-pbac/issues/88)
+* cache stored access policies per request ([d101419](https://github.com/kirchDev/laravel-pbac/commit/d10141997dd6751582f8ae6bd07a055712a73797)), closes [#86](https://github.com/kirchDev/laravel-pbac/issues/86)
+* check authorization across multiple contexts ([6a03050](https://github.com/kirchDev/laravel-pbac/commit/6a030504aab961537037ccf8e788e04dbb0f8826)), closes [#89](https://github.com/kirchDev/laravel-pbac/issues/89)
+* enforce registered access policies before role checks ([af1086a](https://github.com/kirchDev/laravel-pbac/commit/af1086a84986debedf24cedbe3bfe182e5f02ce4)), closes [#79](https://github.com/kirchDev/laravel-pbac/issues/79)
+* inherit context roles through direct team membership ([203cf1e](https://github.com/kirchDev/laravel-pbac/commit/203cf1eb4547c305e669b5d8141da9f9fcc5f79d)), closes [#77](https://github.com/kirchDev/laravel-pbac/issues/77)
+* manage restricted role assignments from artisan ([34e8165](https://github.com/kirchDev/laravel-pbac/commit/34e81651b95879de2758a416d8784db127386d2a)), closes [#87](https://github.com/kirchDev/laravel-pbac/issues/87)
+* manage stored policy entries by id ([f2e0b19](https://github.com/kirchDev/laravel-pbac/commit/f2e0b19eba6966d546f16e7424e7367dc1c5119b)), closes [#87](https://github.com/kirchDev/laravel-pbac/issues/87)
+* publish the organisation role upgrade separately ([1bf1d56](https://github.com/kirchDev/laravel-pbac/commit/1bf1d567a42a2211e91617469f35f844fcd7fb1e)), closes [#85](https://github.com/kirchDev/laravel-pbac/issues/85)
+* scope role assignments to model contexts ([1da3b4e](https://github.com/kirchDev/laravel-pbac/commit/1da3b4e1908469f83884becf706470db172a3667)), closes [#76](https://github.com/kirchDev/laravel-pbac/issues/76)
+* support conditions on role permissions ([2f9478e](https://github.com/kirchDev/laravel-pbac/commit/2f9478e722bb492348942c4931d3568a97b8f1f5)), closes [#78](https://github.com/kirchDev/laravel-pbac/issues/78)
+
+
+### Bug Fixes
+
+* clean up assignments of deleted context roles ([62f6054](https://github.com/kirchDev/laravel-pbac/commit/62f60546ccdf73603ccc5a799d5f6097417421e4)), closes [#88](https://github.com/kirchDev/laravel-pbac/issues/88)
+* enforce policy lifecycle and rollback guarantees ([f443693](https://github.com/kirchDev/laravel-pbac/commit/f443693c15bc5036f2e83d04d82c4b42e5138206)), closes [#79](https://github.com/kirchDev/laravel-pbac/issues/79)
+* invalidate authorization after quiet permission writes ([360dd5e](https://github.com/kirchDev/laravel-pbac/commit/360dd5e1a3ff6b8096d427fb8d7fb5abc0029109)), closes [#86](https://github.com/kirchDev/laravel-pbac/issues/86)
+* keep role context types immutable after creation ([5691039](https://github.com/kirchDev/laravel-pbac/commit/56910394cc6d4b5e045f30b31c2810d3afdf6d7a)), closes [#76](https://github.com/kirchDev/laravel-pbac/issues/76)
+* keep saved permission grants immutable ([c16252c](https://github.com/kirchDev/laravel-pbac/commit/c16252c660d91786be022a37903caac5ed1d85e1)), closes [#78](https://github.com/kirchDev/laravel-pbac/issues/78)
+* normalize conflicting context instances ([3581a39](https://github.com/kirchDev/laravel-pbac/commit/3581a39eff46d243ab6bddb7441135468ad1b7af)), closes [#89](https://github.com/kirchDev/laravel-pbac/issues/89)
+* order Spatie import pages by complete source keys ([ce80f53](https://github.com/kirchDev/laravel-pbac/commit/ce80f533f8bf01108eabd841047b047de14062be)), closes [#76](https://github.com/kirchDev/laravel-pbac/issues/76)
+* preserve application columns during role upgrades ([8f0b8ac](https://github.com/kirchDev/laravel-pbac/commit/8f0b8ac8225fc7f57c507c3e500668ce083189ab)), closes [#85](https://github.com/kirchDev/laravel-pbac/issues/85)
+* preserve conditional permission grants across writes and checks ([e2e3e8a](https://github.com/kirchDev/laravel-pbac/commit/e2e3e8a5fd59ba80111422a706f786201ff56c4b)), closes [#78](https://github.com/kirchDev/laravel-pbac/issues/78)
+* preserve equivalent context copies ([d269105](https://github.com/kirchDev/laravel-pbac/commit/d269105ca6572012b35ae93bc26ea28f893f95ae)), closes [#89](https://github.com/kirchDev/laravel-pbac/issues/89)
+* preserve exact role and grant identities during migration ([f8a93a3](https://github.com/kirchDev/laravel-pbac/commit/f8a93a3912634cabcaa069df163c929c7c8e7a0a)), closes [#76](https://github.com/kirchDev/laravel-pbac/issues/76)
+* preserve grant restrictions across relationship writes ([97e7e79](https://github.com/kirchDev/laravel-pbac/commit/97e7e79b34ad1a143ba424c66c61ccf049370452)), closes [#78](https://github.com/kirchDev/laravel-pbac/issues/78)
+* preserve identity defaults and foreign keys across migrations ([6d5e8a9](https://github.com/kirchDev/laravel-pbac/commit/6d5e8a9d9ba5cc6a614ac97d596a318f1a71c56b)), closes [#76](https://github.com/kirchDev/laravel-pbac/issues/76)
+* preserve legacy role scopes across migration retries ([66b0085](https://github.com/kirchDev/laravel-pbac/commit/66b00857a6e18a3ffd864ff470448aa81879fc35)), closes [#85](https://github.com/kirchDev/laravel-pbac/issues/85)
+* preserve persisted model identities in role operations ([5b44911](https://github.com/kirchDev/laravel-pbac/commit/5b4491152160157f1d05ff08dce21a942946d24b)), closes [#77](https://github.com/kirchDev/laravel-pbac/issues/77)
+* preserve role command calls for model wrappers ([c5f1422](https://github.com/kirchDev/laravel-pbac/commit/c5f1422e11e37abfdc03d31ab1eaa7206ab2760f)), closes [#87](https://github.com/kirchDev/laravel-pbac/issues/87)
+* preserve role data during organisation upgrades ([61e50b3](https://github.com/kirchDev/laravel-pbac/commit/61e50b3d353e42d7a1c664ce678ad5b49f29e6f0)), closes [#85](https://github.com/kirchDev/laravel-pbac/issues/85)
+* preserve role identity and scope during context imports ([c86ccf7](https://github.com/kirchDev/laravel-pbac/commit/c86ccf7ff73bb94516f0b5f05c12a8bcd5b44e01)), closes [#76](https://github.com/kirchDev/laravel-pbac/issues/76)
+* preserve team scope in Spatie imports ([19672cb](https://github.com/kirchDev/laravel-pbac/commit/19672cbbb9ec684017bbfec8e3989c7fdbf351c3)), closes [#88](https://github.com/kirchDev/laravel-pbac/issues/88)
+* reject unresolved team scope in Spatie imports ([0ce058e](https://github.com/kirchDev/laravel-pbac/commit/0ce058e42fd47b89797509335a2af5c7b65b069c)), closes [#88](https://github.com/kirchDev/laravel-pbac/issues/88)
+* resolve authorization in the active Octane request ([cacd801](https://github.com/kirchDev/laravel-pbac/commit/cacd8012e966f56593cebe481df0de41e0c78b14)), closes [#86](https://github.com/kirchDev/laravel-pbac/issues/86)
+* resolve imported role and permission references through their parents ([53ab8e3](https://github.com/kirchDev/laravel-pbac/commit/53ab8e3b537d87a846ca4eeeff0e84665a7b9c90)), closes [#76](https://github.com/kirchDev/laravel-pbac/issues/76)
+* respect transaction boundaries and policy actor types ([07189e6](https://github.com/kirchDev/laravel-pbac/commit/07189e6c04b6aa2d070c740316198e8ff071ed94)), closes [#79](https://github.com/kirchDev/laravel-pbac/issues/79)
+* resume inheritance migrations with MariaDB string keys ([a253429](https://github.com/kirchDev/laravel-pbac/commit/a2534296c9cf2a54e5517b1ad0ff231fc44a0807)), closes [#77](https://github.com/kirchDev/laravel-pbac/issues/77)
+* serialize role changes and revoke inheritance from deleted teams ([01d4bf9](https://github.com/kirchDev/laravel-pbac/commit/01d4bf963b7c25b43beb21808d629070700bc72f)), closes [#77](https://github.com/kirchDev/laravel-pbac/issues/77)
+* serialize role context changes with assignment writes ([f9b8f16](https://github.com/kirchDev/laravel-pbac/commit/f9b8f16f4d406247919ae6f921b572a89d770d3c)), closes [#76](https://github.com/kirchDev/laravel-pbac/issues/76)
+* serialize whole role changes across transaction snapshots ([11ff73a](https://github.com/kirchDev/laravel-pbac/commit/11ff73a492fc46639f86f17f67e9c234a242957f)), closes [#77](https://github.com/kirchDev/laravel-pbac/issues/77)
+
+
+### Documentation
+
+* add the missing steps to the upgrade guide ([77978e5](https://github.com/kirchDev/laravel-pbac/commit/77978e57c4c515981b9f1b79718b50924f624b4c))
+* clarify quiet writes on custom permission models ([498f5b4](https://github.com/kirchDev/laravel-pbac/commit/498f5b4704a6967c9749bcf4d28c339b1c970ba6)), closes [#86](https://github.com/kirchDev/laravel-pbac/issues/86)
+* clarify role type checks and upgrade cleanup ([10febcc](https://github.com/kirchDev/laravel-pbac/commit/10febcc01f61f1bd05cf7dddfc1c3e2c40db47a8)), closes [#76](https://github.com/kirchDev/laravel-pbac/issues/76)
+* clarify supported permission grant writes ([97dada0](https://github.com/kirchDev/laravel-pbac/commit/97dada0a804a79e451836aaebb6bdda203af8a36)), closes [#78](https://github.com/kirchDev/laravel-pbac/issues/78)
+* clarify the request lifetime of role decisions ([bbd252a](https://github.com/kirchDev/laravel-pbac/commit/bbd252ad3ecbd52cf36654c2b16a1f22df34e33c)), closes [#79](https://github.com/kirchDev/laravel-pbac/issues/79)
+* document contexts, conditions and policies in full ([0fb994b](https://github.com/kirchDev/laravel-pbac/commit/0fb994bd6dae10c6eb0b49a5ff968eba400567b7)), closes [#61](https://github.com/kirchDev/laravel-pbac/issues/61)
+* drop the removed cache settings from the README ([0e690ff](https://github.com/kirchDev/laravel-pbac/commit/0e690ff94953f68951177a566201c4c11cb869a3))
+* record the architecture decisions behind roles, contexts and policies ([c66e2aa](https://github.com/kirchDev/laravel-pbac/commit/c66e2aa3aa21c1233bc886e523c4609e9949cf8c))
+
+
+### Refactor
+
+* remove the unused cache settings ([6e25d6c](https://github.com/kirchDev/laravel-pbac/commit/6e25d6c26ed08cbfbba2d9766d70a33234745f05))
+* remove the unused trace switch ([5b5463e](https://github.com/kirchDev/laravel-pbac/commit/5b5463eb63a76f06f3c94182c016cbc0d72fd679))
+
 ## [0.7.2](https://github.com/kirchDev/laravel-pbac/compare/v0.7.1...v0.7.2) (2026-12-08)
 
 
