@@ -9,7 +9,7 @@ export default defineAppConfig({
     // No single docs page here: it would become a section of its own and lose its
     // sidebar.
     navigation: [
-      { label: 'Docs', icon: 'lucide:book-open-text' },
+      { label: 'Docs', icon: 'lucide:shield-check' },
       // Built from each CHANGELOG.md, see `generated` in `sources/`.
       {
         label: 'Releases',
