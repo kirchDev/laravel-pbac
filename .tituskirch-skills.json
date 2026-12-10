@@ -35,7 +35,8 @@
   },
   "docs": {
     "preset": "package",
-    "render": "duxt"
+    "render": "duxt",
+    "url": "https://laravel-pbac.duxt.page/php"
   },
   "work": {
     "tracker": "github",
