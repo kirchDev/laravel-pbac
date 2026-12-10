@@ -16,4 +16,4 @@ own `Gate`.
 ::
 
 New here? Start with the [first check](/getting-started/first-check), then look at
-the [example with organisations, teams and repositories](/guides/organisations-teams-and-repositories).
+the [example with organisations, teams and repositories](/getting-started/organisations-teams-and-repositories).
