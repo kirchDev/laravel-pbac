@@ -79,6 +79,12 @@
     "sort-packages": true,
     "allow-plugins": {
       "pestphp/pest-plugin": true
+    },
+    "audit": {
+      "ignore": {
+        "PKSA-4hy6-m98j-dz9f": "Packagist lists the range as >=12.45.0|<13.27.0, which matches every release from 12.45.0 on. GHSA-5wcm-3v2w-8362 states >=12.45.0,<12.68.0 and >=13.0.0,<13.27.0. Remove with #96.",
+        "PKSA-8qx3-n5y5-vvnd": "Packagist lists the range as <11.44.1|>=12|<12.1.1, which matches every release from 12 on. GHSA-78fx-h6xr-vch4 states >=12.0.0,<12.1.1. Remove with #96."
+      }
     }
   },
   "minimum-stability": "stable",
