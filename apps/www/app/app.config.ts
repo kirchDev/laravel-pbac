@@ -44,8 +44,13 @@ export default defineAppConfig({
         to: '/getting-started',
         icon: 'lucide:rocket'
       },
-      { label: 'Concepts', to: '/concepts', icon: 'lucide:compass' },
       { label: 'Guides', to: '/guides', icon: 'lucide:book-open' },
+      { label: 'Concepts', to: '/concepts', icon: 'lucide:compass' },
+      {
+        label: 'Upgrading',
+        to: '/upgrading',
+        icon: 'lucide:circle-arrow-up'
+      },
       { label: 'Reference', to: '/reference', icon: 'lucide:list' },
       {
         label: 'Contributing',
@@ -99,7 +104,7 @@ export default defineAppConfig({
         },
         {
           label: 'Compare packages',
-          to: '/getting-started/comparison',
+          to: '/getting-started#compare-it-with-other-packages',
           icon: 'lucide:scale',
           variant: 'outline'
         }
