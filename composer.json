@@ -22,9 +22,10 @@
       "role": "Developer"
     }
   ],
-  "homepage": "https://github.com/kirchDev/laravel-pbac",
+  "homepage": "https://laravel-pbac.duxt.page/php",
   "support": {
     "issues": "https://github.com/kirchDev/laravel-pbac/issues",
+    "docs": "https://laravel-pbac.duxt.page/php",
     "source": "https://github.com/kirchDev/laravel-pbac"
   },
   "require": {

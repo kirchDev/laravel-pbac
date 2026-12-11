@@ -104,7 +104,7 @@ export default defineAppConfig({
         },
         {
           label: 'Compare packages',
-          to: '/getting-started#compare-it-with-other-packages',
+          to: '/getting-started/comparison',
           icon: 'lucide:scale',
           variant: 'outline'
         }

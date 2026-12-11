@@ -4,7 +4,7 @@
   "version": "0.8.0",
   "private": true,
   "description": "Dev tooling for kirchdev/laravel-pbac (Composer package).",
-  "homepage": "https://github.com/kirchDev/laravel-pbac",
+  "homepage": "https://laravel-pbac.duxt.page/php",
   "bugs": {
     "url": "https://github.com/kirchDev/laravel-pbac/issues"
   },
