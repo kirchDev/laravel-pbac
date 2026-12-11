@@ -1,5 +1,7 @@
 # Contributing to laravel-pbac
 
+This page is the short version. How the code is laid out, how the website is built and how a release is made are in the [contributing docs](https://laravel-pbac.duxt.page/php/contributing).
+
 ## Code of Conduct
 
 This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
@@ -57,7 +59,7 @@ Husky runs lint-staged on every commit — don't `--no-verify` unless the mainta
 
 ## Releases
 
-release-please on `main` turns `feat:`/`fix:` commits into a release PR; merging it tags the release, which Packagist picks up.
+release-please on `main` turns `feat:`/`fix:` commits into a release PR; merging it tags the release, which Packagist picks up. See [Releases](https://laravel-pbac.duxt.page/php/contributing/releases).
 
 ## Agent instructions
 
