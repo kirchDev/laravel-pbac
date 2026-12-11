@@ -1,6 +1,6 @@
 ---
 title: Introduction
-description: What laravel-pbac adds to Laravel's authorization, and what it leaves to your application.
+description: What laravel-pbac adds to Laravel's authorization, what it leaves to your application, and how it compares with spatie/laravel-permission and Bouncer.
 icon: lucide:rocket
 ---
 
@@ -50,5 +50,15 @@ the whole organisation, both checks return `true` and the code stays as it is.
 - **It does not replace your own gates.** An ability without a permission in the database
   still goes to Laravel's gates and policies.
 
-Next: [install it](/getting-started/installation), then go through the
-[first check](/getting-started/first-check).
+## Compare it with other packages
+
+How laravel-pbac compares with spatie/laravel-permission and Bouncer, and when one of
+them fits better, is on [its own page](/getting-started/comparison).
+
+## Next steps
+
+[Install it](/getting-started/installation), then go through the
+[first run](/getting-started/first-run).
+
+::page-cards
+::

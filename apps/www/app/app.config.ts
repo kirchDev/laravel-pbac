@@ -9,7 +9,7 @@ export default defineAppConfig({
     // No single docs page here: it would become a section of its own and lose its
     // sidebar.
     navigation: [
-      { label: 'Docs', icon: 'lucide:book-open-text' },
+      { label: 'Docs', icon: 'lucide:shield-check' },
       // Built from each CHANGELOG.md, see `generated` in `sources/`.
       {
         label: 'Releases',
@@ -44,8 +44,13 @@ export default defineAppConfig({
         to: '/getting-started',
         icon: 'lucide:rocket'
       },
-      { label: 'Concepts', to: '/concepts', icon: 'lucide:compass' },
       { label: 'Guides', to: '/guides', icon: 'lucide:book-open' },
+      { label: 'Concepts', to: '/concepts', icon: 'lucide:compass' },
+      {
+        label: 'Upgrading',
+        to: '/upgrading',
+        icon: 'lucide:circle-arrow-up'
+      },
       { label: 'Reference', to: '/reference', icon: 'lucide:list' },
       {
         label: 'Contributing',

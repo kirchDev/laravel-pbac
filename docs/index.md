@@ -15,5 +15,10 @@ own `Gate`.
 ::page-cards
 ::
 
-New here? Start with the [first check](/getting-started/first-check), then look at
-the [example with organisations, teams and repositories](/guides/organisations-teams-and-repositories).
+New here? Start with the [first run](/getting-started/first-run), then look at
+the [example with organisations, teams and repositories](/getting-started/organisations-teams-and-repositories).
+
+Each guide covers one feature: how to use it, its variations, and why it works the way it
+does. The concepts explain the rules that span every feature. The upgrading pages move an
+existing application to the current version of laravel-pbac, from an earlier release or
+from another package.

@@ -22,9 +22,11 @@ composer install
 pnpm install   # wires the husky hooks
 ```
 
-## Checks
+## Running the suite
 
-`composer test`, `composer pint` (`pint:fix`), `composer larastan` and `pnpm check` (`check:fix`). CI runs the same; keep them green. Husky runs lint-staged on every commit — don't `--no-verify` unless the maintainer asks.
+The gate is `pnpm check && composer pint && composer larastan && composer test`. Run it before you push.
+
+`composer test`, `composer pint` (`pint:fix`), `composer larastan` and `pnpm check` (`check:fix`). CI runs the same; keep them green.
 
 ### Test databases
 
@@ -41,7 +43,7 @@ These are the defaults, with port 5432 for PostgreSQL and `DB_HOST` set to `127.
 
 A run on MySQL or MariaDB can take longer than Composer's limit of 300 seconds. Set `COMPOSER_PROCESS_TIMEOUT=0` to lift it.
 
-## Branches & pull requests
+## Branching & PRs
 
 1. Branch off `dev` and target `dev`; `main` only receives promotions.
 2. Conventional Commits, enforced by commitlint. Breaking changes: `feat!:` or a `BREAKING CHANGE:` footer.
@@ -49,13 +51,17 @@ A run on MySQL or MariaDB can take longer than Composer's limit of 300 seconds. 
 4. Code changes need tests: a regression test for a fix, the happy path plus an edge case for a feature.
 5. Changing a default means updating the page in `docs/`, the config docblock and, where it applies, the migration.
 
-## Agent instructions
+## Style & quality gates
 
-Agent guidance lives in [AGENTS.md](AGENTS.md). Claude Code 2.1.277+ reads it directly, but only while no `CLAUDE.md` or `CLAUDE.local.md` sits in the working directory or above it — don't commit one.
+Husky runs lint-staged on every commit — don't `--no-verify` unless the maintainer asks.
 
 ## Releases
 
 release-please on `main` turns `feat:`/`fix:` commits into a release PR; merging it tags the release, which Packagist picks up.
+
+## Agent instructions
+
+Agent guidance lives in [AGENTS.md](AGENTS.md); Claude Code 2.1.277+ reads it directly, but only while no `CLAUDE.md` or `CLAUDE.local.md` sits in the working directory or above it, so don't commit one.
 
 ## License
 

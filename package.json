@@ -4,7 +4,7 @@
   "version": "0.8.0",
   "private": true,
   "description": "Dev tooling for kirchdev/laravel-pbac (Composer package).",
-  "homepage": "https://github.com/kirchDev/laravel-pbac",
+  "homepage": "https://laravel-pbac.duxt.page/php",
   "bugs": {
     "url": "https://github.com/kirchDev/laravel-pbac/issues"
   },
@@ -30,9 +30,9 @@
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.3",
-    "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
+    "lint-staged": "^17.7.0",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
     "taze": "^21.3.0"
   },
   "engines": {
