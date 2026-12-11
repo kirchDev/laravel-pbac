@@ -4,20 +4,11 @@ export const editions = {
   label: 'Language',
   items: [
     { source: 'php', label: 'PHP', icon: 'vscode-icons:file-type-php' },
-    // With a single section, duxt draws no sidebar on an edition's start page, and the
-    // language switcher goes with it. So pages missing there lead to the guides.
-    {
-      source: 'go',
-      label: 'Go',
-      icon: 'vscode-icons:file-type-go',
-      fallback: 'guides'
-    },
-    {
-      source: 'rust',
-      label: 'Rust',
-      icon: 'vscode-icons:file-type-rust',
-      fallback: 'guides'
-    }
+    // No `fallback`: a page missing in an edition leads to its start page, which keeps
+    // the sidebar and the language switcher. A fallback naming a section would fail the
+    // build while a released edition lacks that section.
+    { source: 'go', label: 'Go', icon: 'vscode-icons:file-type-go' },
+    { source: 'rust', label: 'Rust', icon: 'vscode-icons:file-type-rust' }
   ]
 };
 
