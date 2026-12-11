@@ -4,8 +4,8 @@ description: Roles, permissions, contexts, conditions and policies for Laravel, 
 icon: lucide:book-open-text
 navigation: false
 editions:
-  go: guides
-  rust: guides
+  go: guides/roles-and-contexts
+  rust: guides/roles-and-contexts
 ---
 
 laravel-pbac decides who may do what in a Laravel application. Roles can belong to
