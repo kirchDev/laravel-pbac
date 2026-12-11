@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.1](https://github.com/kirchDev/laravel-pbac/compare/v0.8.0...v0.8.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** drop the ignore for the two framework advisories ([#100](https://github.com/kirchDev/laravel-pbac/issues/100)) ([a7403f1](https://github.com/kirchDev/laravel-pbac/commit/a7403f1f59a076866eb8f63cbf75d52d106f156d))
+* **deps:** ignore two framework advisories with broken ranges ([#97](https://github.com/kirchDev/laravel-pbac/issues/97)) ([76313cf](https://github.com/kirchDev/laravel-pbac/commit/76313cf0e3b0c9d5158fbddb0ed9466b3837fa4a))
+* **www:** show the shield instead of the book as the site mark ([#99](https://github.com/kirchDev/laravel-pbac/issues/99)) ([015d6d1](https://github.com/kirchDev/laravel-pbac/commit/015d6d1bebc201801f2ccdf5a14f1469039ae0b3))
+
+
+### Documentation
+
+* align the docs, README and contributing guide with the sibling repos ([#102](https://github.com/kirchDev/laravel-pbac/issues/102)) ([a03550f](https://github.com/kirchDev/laravel-pbac/commit/a03550f131f0081fa3e776ae867feca14884a2f7))
+* rebuild the docs around one page per feature ([#101](https://github.com/kirchDev/laravel-pbac/issues/101)) ([b88349b](https://github.com/kirchDev/laravel-pbac/commit/b88349b27caf527244fd9dfdd15209f2c786a1e8))
+
 ## [0.8.0](https://github.com/kirchDev/laravel-pbac/compare/v0.7.2...v0.8.0) (2026-12-09)
 
 
