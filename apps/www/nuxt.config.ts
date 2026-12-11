@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { defineNuxtConfig } from 'nuxt/config';
+import { refineLegacyComparison } from './comparison-notes';
 
 // release-please keeps this number. Without one, duxt hides the version switcher.
 const { version } = JSON.parse(
@@ -46,6 +47,14 @@ export default defineNuxtConfig({
     }
   },
   hooks: {
+    'content:file:beforeParse': ({ file }) => {
+      if (
+        typeof file.body === 'string' &&
+        /(?:^|[/.])comparison\.md$/.test(file.path ?? '')
+      ) {
+        file.body = refineLegacyComparison(file.body);
+      }
+    },
     'content:file:afterParse': ({ content }) => {
       if (content.path !== '/php' && content.path !== '/php/main') return;
 
