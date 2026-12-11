@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/kirchDev/laravel-pbac/compare/v0.8.1...v0.9.0) (2026-12-11)
+
+
+### Features
+
+* **docs:** update duxt to 0.18.0, source the comparison and add a releases page ([#104](https://github.com/kirchDev/laravel-pbac/issues/104)) ([edbacc1](https://github.com/kirchDev/laravel-pbac/commit/edbacc15e803e01b94b6dae5d56df807beea69d8))
+
 ## [0.8.1](https://github.com/kirchDev/laravel-pbac/compare/v0.8.0...v0.8.1) (2026-12-11)
 
 
