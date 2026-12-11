@@ -11,7 +11,9 @@
 [![Laravel Version](https://img.shields.io/packagist/dependency-v/kirchdev/laravel-pbac/illuminate%2Fsupport?style=flat-square&label=laravel&color=ff2d20)](https://packagist.org/packages/kirchdev/laravel-pbac)
 [![License: MIT](https://img.shields.io/packagist/l/kirchdev/laravel-pbac.svg?style=flat-square&color=10b981)](LICENSE)
 
-**[📚 Documentation](https://laravel-pbac.duxt.page/php)** · Also for [Laravel for Go](https://github.com/kirchDev/laravel-go-pbac) and [Laravel for Rust](https://github.com/kirchDev/laravel-rust-pbac)
+**[📚 Documentation](https://laravel-pbac.duxt.page/php)**
+
+Also for [Laravel for Go](https://github.com/kirchDev/laravel-go-pbac) and [Laravel for Rust](https://github.com/kirchDev/laravel-rust-pbac)
 
 </div>
 
@@ -26,7 +28,7 @@ Pbac::inContext([$team, $organisation], fn () => $dana->can('repositories.write'
 
 That's it. Roles that belong to a team, an organisation or any other model, checked with Laravel's own `can()`.
 
-## 📦 Installation
+## 📦 Install & run
 
 ```bash
 composer require kirchdev/laravel-pbac
