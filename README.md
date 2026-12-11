@@ -35,7 +35,7 @@ php artisan migrate
 ```
 
 > [!IMPORTANT]
-> Choose the key types in `pbac.keys.*` **before** you run `migrate`: the migrations bake them into the schema. Then add the `HasRoles` trait to your user model. The [installation guide](https://laravel-pbac.duxt.page/php/getting-started/installation) covers both, and the [first check](https://laravel-pbac.duxt.page/php/getting-started/first-check) takes it from there.
+> Choose the key types in `pbac.keys.*` **before** you run `migrate`: the migrations bake them into the schema. Then add the `HasRoles` trait to your user model. The [installation guide](https://laravel-pbac.duxt.page/php/getting-started/installation) covers both, and the [first run](https://laravel-pbac.duxt.page/php/getting-started/first-run) takes it from there.
 
 ## 🤝 Contributing
 

@@ -117,7 +117,7 @@ is none.
 ## Next steps
 
 [Install it](/getting-started/installation), then go through the
-[first check](/getting-started/first-check).
+[first run](/getting-started/first-run).
 
 ::page-cards
 ::

@@ -15,5 +15,5 @@ own `Gate`.
 ::page-cards
 ::
 
-New here? Start with the [first check](/getting-started/first-check), then look at
+New here? Start with the [first run](/getting-started/first-run), then look at
 the [example with organisations, teams and repositories](/getting-started/organisations-teams-and-repositories).
