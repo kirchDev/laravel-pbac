@@ -45,6 +45,19 @@ export default defineNuxtConfig({
       link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }]
     }
   },
+  hooks: {
+    'content:file:afterParse': ({ content }) => {
+      if (content.path !== '/php' && content.path !== '/php/main') return;
+
+      // Released PHP landing pages name the old guide indexes, which Duxt now
+      // redirects. Edition counterparts need the page that readers reach.
+      for (const edition of ['go', 'rust']) {
+        if (content.editions?.[edition] === 'guides') {
+          content.editions[edition] = 'guides/roles-and-contexts';
+        }
+      }
+    }
+  },
   nitro: {
     prerender: {
       // The social images time out when too many pages render at once.

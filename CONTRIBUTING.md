@@ -1,6 +1,6 @@
 # Contributing to laravel-pbac
 
-This page is the short version. How the code is laid out, how the website is built and how a release is made are in the [contributing docs](https://laravel-pbac.duxt.page/php/contributing).
+This page is the short version. How the code is laid out, how the website is built and how a release is made are in the [contributing docs](https://laravel-pbac.duxt.page/php/contributing/code-boundaries).
 
 ## Code of Conduct
 
