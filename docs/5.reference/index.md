@@ -8,7 +8,7 @@ navigation: false
 Every setting is explained next to its value in
 [`config/pbac.php`](https://github.com/kirchDev/laravel-pbac/blob/main/config/pbac.php).
 Each console command lists its options with `php artisan help <command>`, and the
-[guides](/guides) show how they work together. These pages hold what is not written down
+[guides](/guides/roles-and-contexts) show how they work together. These pages hold what is not written down
 there.
 
 ::page-cards

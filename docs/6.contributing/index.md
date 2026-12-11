@@ -1,6 +1,6 @@
 ---
 title: Contributing
-description: Background for changing laravel-pbac itself, how this website is built and which decisions shape the package.
+description: Background for changing laravel-pbac itself, how this website is built, how a release is made and which decisions shape the package.
 icon: lucide:git-pull-request
 navigation: false
 ---
