@@ -115,7 +115,7 @@ export function prepareComparison(body: string): string {
       'The comparisons were reviewed on 12 December 2026 against project documentation and source code.'
     )
     .replace(
-      /\s+Each (?:answer links to its sources|claim (?:is linked|links its source) under \[Sources\]\(#sources\))\./,
+      /\s+Each (?:answer links to its sources|claim(?: about (?:them|another package))? (?:is linked|links its source) under \[Sources\]\(#sources\))\./,
       ''
     )
     .replace(/\n## Sources\n[\s\S]*?(?=^## |(?![\s\S]))/m, '')

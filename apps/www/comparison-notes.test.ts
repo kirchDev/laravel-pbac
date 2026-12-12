@@ -4,7 +4,7 @@ import { prepareComparison } from './comparison-notes.ts';
 
 test('splits legacy tables, keeping Partly notes and dropping optional notes', () => {
   const page = `The table follows the Casbin and Laravel for Go documentation,
-read in December 2026, and their source code. Each claim is linked under [Sources](#sources).
+read in December 2026, and their source code. Each claim about them is linked under [Sources](#sources).
 
 ::comparison{highlight="laravel-go-pbac"}
 

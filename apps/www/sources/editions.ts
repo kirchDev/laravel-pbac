@@ -19,7 +19,7 @@ const changelog = {
   navigation: 'navigation' as const
 };
 
-const refs = [
+export const defaultRefs = [
   { tag: 'latest', default: true },
   { branch: 'main', status: 'upcoming' as const }
 ];
@@ -30,13 +30,13 @@ export const ports = [
     path: 'docs',
     slug: 'go',
     generated: [changelog],
-    refs
+    refs: defaultRefs
   },
   {
     repo: 'kirchDev/laravel-rust-pbac',
     path: 'docs',
     slug: 'rust',
     generated: [changelog],
-    refs
+    refs: defaultRefs
   }
 ];
