@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.0](https://github.com/kirchDev/laravel-pbac/compare/v0.10.2...v0.11.0) (2026-12-12)
+
+
+### Features
+
+* **docs:** publish documentation release lines ([#118](https://github.com/kirchDev/laravel-pbac/issues/118)) ([6999313](https://github.com/kirchDev/laravel-pbac/commit/69993135c74dd47775808b8db73d0400306d8574))
+
+
+### Bug Fixes
+
+* **docs:** show the comparison as one table ([#117](https://github.com/kirchDev/laravel-pbac/issues/117)) ([7b0addb](https://github.com/kirchDev/laravel-pbac/commit/7b0addbab02a23ea135ec326f1e582227cf24b61))
+
 ## [0.10.2](https://github.com/kirchDev/laravel-pbac/compare/v0.10.1...v0.10.2) (2026-12-12)
 
 
