@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { defineNuxtConfig } from 'nuxt/config';
-import { refineLegacyComparison } from './comparison-notes';
+import { prepareComparison } from './comparison-notes';
 
 // release-please keeps this number. Without one, duxt hides the version switcher.
 const { version } = JSON.parse(
@@ -52,7 +52,7 @@ export default defineNuxtConfig({
         typeof file.body === 'string' &&
         /(?:^|[/.])comparison\.md$/.test(file.path ?? '')
       ) {
-        file.body = refineLegacyComparison(file.body);
+        file.body = prepareComparison(file.body);
       }
     },
     'content:file:afterParse': ({ content }) => {
@@ -68,6 +68,8 @@ export default defineNuxtConfig({
     }
   },
   nitro: {
+    // The SQLite WASM code used during prerendering contains BigInt literals.
+    esbuild: { options: { target: 'es2020' } },
     prerender: {
       // The social images time out when too many pages render at once.
       concurrency: 4,

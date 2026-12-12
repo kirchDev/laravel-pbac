@@ -10,6 +10,11 @@ A Composer **library**, not an app: policy-based access control for Laravel 13 o
 - The gate is `verify` in `.tituskirch-skills.json`.
 - Conventional Commits, enforced by commitlint. Never `--no-verify` unless asked. release-please cuts releases on `main`.
 
+## Comparison pages
+
+- Every `Partly` cell needs a short hover note explaining the limitation or condition. Verify it against the project's documentation or code, and recheck the rating when the evidence is unclear.
+- Give `Yes` or `No` a note only when the mark could otherwise mislead. Keep source links out of rating cells and notes. State the review date once in the introduction, give each area a `##` heading and its own table, and omit rows you cannot verify.
+
 ## Architecture
 
 - `src/PbacServiceProvider.php` wires everything: `scoped` bindings, the `Gate::before` hook into `PbacGate`, the Octane reset listeners (`pbac.register_octane_reset_listener`).
