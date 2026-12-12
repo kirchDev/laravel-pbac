@@ -3,6 +3,8 @@ import { terminals } from './terminals';
 export default defineAppConfig({
   duxt: {
     title: 'laravel-pbac',
+    ogImage: { accent: '#6366f1', theme: 'dark' },
+    since: { hideOlder: false },
     locales: ['en-GB'],
     // The answer would go nowhere: the site is static and collects nothing.
     feedback: false,
