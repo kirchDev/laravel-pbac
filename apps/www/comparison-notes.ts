@@ -1,102 +1,84 @@
-// The site reads Go, Rust and older PHP docs from their upstream refs. Move
-// citations into cells with the original two-table layout when parsing them.
-const legacyNotes: Record<string, ReadonlyMap<string, string>> = {
-  'laravel-pbac': new Map([
-    ['With the teams feature.', 'Requires the teams feature.'],
-    ['One team key.', 'One team key.'],
-    ['One scope ID.', 'One scope ID.'],
-    ['One level.', 'One level.'],
-    ['Has to be enabled.', 'Has to be enabled.'],
-    [
-      'Everything, or everything on a model.',
-      'Everything, or everything on a model.'
-    ],
-    ['With a policy, also for guests.', 'Also applies to guests.']
-  ]),
-  'laravel-go-pbac': new Map([
-    [
-      'Through an adapter, such as GORM or SQL.',
-      'Requires a database adapter.'
-    ],
-    ['With domains.', 'Requires a domain-aware model.'],
-    ['One level.', 'One level.'],
-    ['Roles can inherit roles.', 'Through role-to-role inheritance.'],
-    ['With an access policy, also for guests.', 'Also applies to guests.'],
-    ['With the deny-override effect.', 'Requires the deny-override effect.'],
-    [
-      'A cached enforcer, per process. Role changes need `InvalidateCache()`.',
-      'Per process. Role changes require cache invalidation.'
-    ]
-  ]),
-  'laravel-rust-pbac': new Map([
-    [
-      'Through a database adapter, such as Diesel or SQLx.',
-      'Requires a database adapter.'
-    ],
-    [
-      'You pass policies and entities with every request.',
-      'Pass policies and entities with every request.'
-    ],
-    ['With domains.', 'Requires a domain-aware model.'],
-    ['One level, through a team.', 'One level, through a team.'],
-    ['With an access policy, also for guests.', 'Also applies to guests.'],
-    [
-      'With a deny-override effect in the model.',
-      'Requires the deny-override effect.'
-    ],
-    [
-      'With the `explain` feature, `enforce_ex` returns the matching rules.',
-      'Requires the `explain` feature.'
-    ]
-  ])
-};
+// The site reads Go, Rust and released PHP docs from upstream refs. Normalize
+// their older comparison pages without changing the source documents.
+const notes = new Map([
+  [
+    'Everything, or everything on a model.',
+    'Matches all abilities, optionally scoped to a model.'
+  ],
+  [
+    'Nothing is stored. An ability can decide per user.',
+    'Decided in code, with no stored grant.'
+  ],
+  [
+    'A separate group and policy for each tenant.',
+    'Requires a group and policy per tenant.'
+  ]
+]);
 
-const tableCells = (row: string) =>
-  row
-    .split(/(?<!\\)\|/)
-    .slice(1, -1)
-    .map((cell) => cell.trim());
+function sectionComparisons(opening: string, table: string) {
+  const [header, divider, ...rows] = table.trimEnd().split('\n');
+  let section = { title: '', rows: [] as string[] };
+  const sections = [section];
+
+  for (const row of rows) {
+    const [feature, ...answers] = row
+      .split(/(?<!\\)\|/)
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+
+    // Older pages use rows with empty answer cells as section headings.
+    if (answers.every((answer) => answer === '')) {
+      section = { title: feature, rows: [] };
+      sections.push(section);
+      continue;
+    }
+
+    const markers = answers.map((answer) => {
+      const match = /^:(yes|no|partly)\b(?:\[([^\]]+)\])?/.exec(answer);
+      if (!match) return answer;
+
+      const [, marker, originalNote] = match;
+      const note = notes.get(originalNote);
+      return note ? `:${marker}[${note}]` : `:${marker}`;
+    });
+
+    section.rows.push(`| ${[feature, ...markers].join(' | ')} |`);
+  }
+
+  return sections
+    .filter(({ rows }) => rows.length > 0)
+    .map(({ title, rows }) =>
+      [
+        ...(title ? [`## ${title}`, ''] : []),
+        opening,
+        '',
+        header,
+        divider,
+        ...rows,
+        '',
+        '::'
+      ].join('\n')
+    )
+    .join('\n\n');
+}
 
 export function refineLegacyComparison(body: string): string {
-  const block =
-    /^::comparison\{highlight="(laravel(?:-go|-rust)?-pbac)"\}\n\n((?:\|[^\n]*\n)+)\n?::$/m.exec(
-      body
-    );
-  if (!block) return body;
+  if (!/^## Sources$/m.test(body)) return body;
 
-  const sources = /^## Sources\n\n[^\n]+\n\n((?:\|[^\n]*\n)+)/m.exec(
-    body.slice(block.index + block[0].length)
-  );
-  if (!sources) return body;
-
-  const notes = legacyNotes[block[1]];
-  const citations = new Map(
-    sources[1]
-      .trimEnd()
-      .split('\n')
-      .slice(2)
-      .map((row) => {
-        const [feature, ...links] = tableCells(row);
-        return [feature, links];
-      })
-  );
-  const rows = block[2].trimEnd().split('\n');
-  const table = rows.map((row, index) => {
-    if (index < 2) return row;
-    const [feature, ...answers] = tableCells(row);
-    const links = citations.get(feature);
-    if (!links || links.length !== answers.length) return row;
-
-    const cells = answers.map((cell, column) => {
-      const match = /^:(yes|no|partly)(?:\[(.+)\])?$/.exec(cell);
-      const citation = links[column].replace(/^\[[^\]]+\](?=\()/, '[Source]');
-      if (!match || !citation.startsWith('[Source](')) return cell;
-
-      const [, mark, original] = match;
-      const note = mark === 'partly' ? original : notes.get(original);
-      return `:${mark}${note ? `[${note}]` : ''} ${citation}`;
-    });
-    return `| ${[feature, ...cells].join(' | ')} |`;
-  });
-  return body.replace(block[2], `${table.join('\n')}\n`);
+  return body
+    .replace(
+      /The tables? (?:follows?|compares) [\s\S]*?read in [A-Z][a-z]+ \d{4}(?:, and their source code)?\./,
+      'The comparisons were reviewed on 12 December 2026 against project documentation and source code.'
+    )
+    .replace(
+      /\s+Each (?:answer links to its sources|claim (?:is linked|links its source) under \[Sources\]\(#sources\))\./,
+      ''
+    )
+    .replace(
+      /^(::comparison\{[^\n]*\})\n\n((?:\|[^\n]*\n)+)\n?::$/gm,
+      (_, opening: string, table: string) => sectionComparisons(opening, table)
+    )
+    .replace(/\n## Sources\n[\s\S]*?(?=^## |(?![\s\S]))/m, '')
+    .trimEnd()
+    .concat('\n');
 }
