@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { defineNuxtConfig } from 'nuxt/config';
-import { refineLegacyComparison } from './comparison-notes';
+import { prepareComparison } from './comparison-notes';
 
 // release-please keeps this number. Without one, duxt hides the version switcher.
 const { version } = JSON.parse(
@@ -52,7 +52,7 @@ export default defineNuxtConfig({
         typeof file.body === 'string' &&
         /(?:^|[/.])comparison\.md$/.test(file.path ?? '')
       ) {
-        file.body = refineLegacyComparison(file.body);
+        file.body = prepareComparison(file.body);
       }
     },
     'content:file:afterParse': ({ content }) => {

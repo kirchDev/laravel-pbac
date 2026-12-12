@@ -57,6 +57,8 @@ A run on MySQL or MariaDB can take longer than Composer's limit of 300 seconds. 
 
 Husky runs lint-staged on every commit — don't `--no-verify` unless the maintainer asks.
 
+Every `Partly` cell on a comparison page needs a short hover note explaining what is missing or when the feature works. Check the project's documentation or code and revisit uncertain ratings. See the [comparison page rules](https://laravel-pbac.duxt.page/php/contributing/website#comparison-pages).
+
 ## Releases
 
 release-please on `main` turns `feat:`/`fix:` commits into a release PR; merging it tags the release, which Packagist picks up. See [Releases](https://laravel-pbac.duxt.page/php/contributing/releases).
