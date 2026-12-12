@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 
-# The documentation site, laravel-pbac.duxt.page. A pull request that touches it only
-# builds the pages of that branch, which fails on a broken link. Pushes to main,
-# release.yml and manual runs on main build and publish both versions.
+# The documentation site, laravel-pbac.duxt.page. Pull requests check both the
+# checkout and the released docs. Pushes to main, release.yml and manual runs on
+# main build and publish the release lines alongside main.
 name: Site
 
 on:
@@ -37,10 +37,14 @@ permissions:
 
 jobs:
   build:
-    name: Build
+    name: Build (${{ matrix.docs-source }})
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        docs-source: ${{ fromJSON(github.event_name == 'pull_request' && '["checkout", "releases"]' || '["releases"]') }}
     outputs:
       commit: ${{ steps.checkout.outputs.commit }}
     steps:
@@ -68,7 +72,7 @@ jobs:
       - name: Generate the pages
         working-directory: apps/www
         env:
-          DOCS_SOURCE: ${{ github.event_name == 'pull_request' && 'checkout' || 'releases' }}
+          DOCS_SOURCE: ${{ matrix.docs-source }}
         run: pnpm generate
 
       - uses: actions/upload-artifact@v7
