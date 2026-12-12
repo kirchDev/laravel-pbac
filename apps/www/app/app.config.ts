@@ -5,6 +5,7 @@ export default defineAppConfig({
     title: 'laravel-pbac',
     logo: { src: '/favicon.svg', srcDark: '/favicon.svg' },
     ogImage: { accent: '#6366f1', theme: 'dark' },
+    since: { hideOlder: false },
     locales: ['en-GB'],
     // The answer would go nowhere: the site is static and collects nothing.
     feedback: false,
