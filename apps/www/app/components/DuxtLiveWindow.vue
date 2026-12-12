@@ -4,7 +4,7 @@ import LiveWindow from '@duxt/components/DuxtLiveWindow.vue';
 // duxt shows several terminals as tabs of their own. Here the language picked for the
 // install command decides which one is shown.
 defineOptions({ inheritAttrs: false });
-const props = defineProps<{ tabs?: DuxtResolved<DuxtDemoTab>[] }>();
+const props = defineProps<{ tabs?: readonly DuxtResolved<DuxtDemoTab>[] }>();
 
 const language = useDuxtTabSync('language');
 

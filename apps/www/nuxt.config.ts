@@ -68,6 +68,8 @@ export default defineNuxtConfig({
     }
   },
   nitro: {
+    // The SQLite WASM code used during prerendering contains BigInt literals.
+    esbuild: { options: { target: 'es2020' } },
     prerender: {
       // The social images time out when too many pages render at once.
       concurrency: 4,
