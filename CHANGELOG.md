@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.1](https://github.com/kirchDev/laravel-pbac/compare/v0.10.0...v0.10.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **docs:** drop per-cell sources and most comparison notes ([f63ceb5](https://github.com/kirchDev/laravel-pbac/commit/f63ceb5a8fed83e8f0beef45672d123d31966968))
+* **docs:** drop per-cell sources and most comparison notes ([#111](https://github.com/kirchDev/laravel-pbac/issues/111)) ([3271596](https://github.com/kirchDev/laravel-pbac/commit/327159600c255ecbb071a9a1e05fe13457ccce41))
+
 ## [0.10.0](https://github.com/kirchDev/laravel-pbac/compare/v0.9.0...v0.10.0) (2026-12-11)
 
 
