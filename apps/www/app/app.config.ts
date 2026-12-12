@@ -3,7 +3,6 @@ import { terminals } from './terminals';
 export default defineAppConfig({
   duxt: {
     title: 'laravel-pbac',
-    logo: { src: '/favicon.svg', srcDark: '/favicon.svg' },
     ogImage: { accent: '#6366f1', theme: 'dark' },
     since: { hideOlder: false },
     locales: ['en-GB'],
