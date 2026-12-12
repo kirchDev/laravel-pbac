@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.10.2](https://github.com/kirchDev/laravel-pbac/compare/v0.10.1...v0.10.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **docs:** explain every partial comparison mark ([341b7ff](https://github.com/kirchDev/laravel-pbac/commit/341b7ffee5f42640b65d69d8603df8fd598f842d))
+* **docs:** update duxt to 0.21.0 ([2ecbd98](https://github.com/kirchDev/laravel-pbac/commit/2ecbd9827d7735f89b7325027e9fa3bec71e5cc9))
+* **docs:** update duxt to 0.21.0 ([#115](https://github.com/kirchDev/laravel-pbac/issues/115)) ([86f2514](https://github.com/kirchDev/laravel-pbac/commit/86f2514a2b7bcf7c2caf25042ca935fa465090e9))
+
 ## [0.10.1](https://github.com/kirchDev/laravel-pbac/compare/v0.10.0...v0.10.1) (2026-12-12)
 
 
