@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.2](https://github.com/kirchDev/laravel-pbac/compare/v0.11.1...v0.11.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **docs:** name the hero comparison button Compare tools ([#124](https://github.com/kirchDev/laravel-pbac/issues/124)) ([c096192](https://github.com/kirchDev/laravel-pbac/commit/c096192caf7f6c2f6051bf32ea942076c98cdc85))
+
 ## [0.11.1](https://github.com/kirchDev/laravel-pbac/compare/v0.11.0...v0.11.1) (2026-12-13)
 
 
