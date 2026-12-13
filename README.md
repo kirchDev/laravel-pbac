@@ -1,6 +1,9 @@
 <div align="center">
 
-# 🛡️ laravel-pbac
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/_assets/brand/wordmark-dark.svg">
+  <img src="docs/_assets/brand/wordmark.svg" alt="laravel-pbac" width="320">
+</picture>
 
 **Policy-based access control for Laravel — roles, permissions, multi-tenant scoping, decision tracing, and native `Gate` integration.**
 
@@ -42,6 +45,10 @@ php artisan migrate
 ## 🤝 Contributing
 
 PRs welcome. Target `dev`; setup and checks are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## 🎨 Assets & Branding
+
+The [wordmark](docs/_assets/brand/wordmark.svg) pairs an [AI-generated image mark](docs/_assets/brand/mark.svg) (placeholder artwork) with lettering set in Geist Bold. See the [Branding page](https://laravel-pbac.duxt.page/php/contributing/branding) for details.
 
 ## 🛣️ Versioning
 
