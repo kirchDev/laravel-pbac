@@ -1,5 +1,6 @@
+import { editions } from '../sources/editions';
 import { showcase } from './showcase';
-import { terminals } from './terminals';
+import { phpTerminal } from './terminals';
 
 export default defineAppConfig({
   duxt: {
@@ -82,9 +83,10 @@ export default defineAppConfig({
     },
     landing: {
       badge: {
-        label: 'Policy-based access control',
-        icon: 'lucide:shield-check',
-        variant: 'outline'
+        label: '{version} released',
+        icon: 'lucide:rocket',
+        variant: 'default',
+        to: '/php/releases'
       },
       headline: 'Who may do what, and where',
       description:
@@ -124,15 +126,14 @@ export default defineAppConfig({
       ],
       stats: [
         {
-          value: String(terminals.length),
+          value: String(editions.items.length),
           label: 'programming languages',
           icon: 'lucide:code'
         }
       ],
       demo: {
         height: '27rem',
-        // One per language of `command`, see app/components/DuxtLiveWindow.vue.
-        tabs: terminals
+        tabs: [phpTerminal]
       },
       showcase,
       features: [
@@ -164,39 +165,27 @@ export default defineAppConfig({
       highlightsTitle: 'Working with PBAC',
       highlights: [
         {
-          title: 'Laravel Gate integration',
-          description:
-            'Check PHP permissions through the Laravel Gate, including model checks and Blade directives.',
+          title: 'Check permissions with Laravel Gate and Blade',
           icon: 'lucide:plug'
         },
         {
-          title: 'Shared database schema',
-          description:
-            'Use the same roles, assignments, and permissions from PHP, Go, and Rust applications.',
+          title: 'Share roles and permissions across PHP, Go, and Rust',
           icon: 'lucide:database'
         },
         {
-          title: 'Request-scoped cache',
-          description:
-            'Reuse matching decisions within a PHP request. The next request evaluates access again.',
+          title: 'Reuse matching decisions within a PHP request',
           icon: 'lucide:timer'
         },
         {
-          title: 'Policy controls',
-          description:
-            'Enable or disable stored policies from the console without deploying code.',
+          title: 'Enable or disable policies from the console',
           icon: 'lucide:toggle-left'
         },
         {
-          title: 'Configurable model keys',
-          description:
-            'Choose integer, UUID, or ULID keys before you run the PHP migrations.',
+          title: 'Use integer, UUID, or ULID model keys',
           icon: 'lucide:key-round'
         },
         {
-          title: 'Laravel Boost',
-          description:
-            'Install package guidelines and a skill for coding agents through Laravel Boost.',
+          title: 'Install package guidance through Laravel Boost',
           icon: 'lucide:book-open'
         }
       ]
