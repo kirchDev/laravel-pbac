@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/kirchDev/laravel-pbac/compare/v0.11.0...v0.11.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **docs:** update duxt to 0.22.1 ([#121](https://github.com/kirchDev/laravel-pbac/issues/121)) ([948a23f](https://github.com/kirchDev/laravel-pbac/commit/948a23f9c7959df1579c3a6f68da0372721d2a8d))
+
 ## [0.11.0](https://github.com/kirchDev/laravel-pbac/compare/v0.10.2...v0.11.0) (2026-12-12)
 
 
