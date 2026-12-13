@@ -1,8 +1,24 @@
 export const showcase = [
   {
+    badge: 'Roles and contexts',
+    icon: 'lucide:layers',
     title: 'Scope a role to a team',
     description:
-      'Give Dana permission to write to repositories as a team member. Check access with the organisation and team active so grants can come from either context.',
+      'Give Dana permission to write to repositories through her team’s member role.',
+    bullets: [
+      {
+        icon: 'lucide:users',
+        label: 'Reuse role names across teams with their own grants.'
+      },
+      {
+        icon: 'lucide:building-2',
+        label: 'Check the team and its organisation together.'
+      },
+      {
+        icon: 'lucide:globe',
+        label: 'Keep global roles available in any context.'
+      }
+    ],
     action: {
       label: 'Use roles and contexts',
       to: '/php/guides/roles-and-contexts'
@@ -74,9 +90,25 @@ let allowed = with_contexts(contexts, check).await?;`
     }
   },
   {
+    badge: 'Access policies',
+    icon: 'lucide:shield-ban',
     title: 'Override a grant with a denial',
     description:
-      'During a maintenance window, freeze writes for a team. The stored policy selects the permission and context. Its denial takes precedence over role grants.',
+      'Freeze repository writes during maintenance. A stored policy entry scopes the rule to the team.',
+    bullets: [
+      {
+        icon: 'lucide:ban',
+        label: 'Block writes even for global administrators.'
+      },
+      {
+        icon: 'lucide:user-check',
+        label: 'Apply the rule to users, guests, or both.'
+      },
+      {
+        icon: 'lucide:toggle-left',
+        label: 'Disable the entry when maintenance ends.'
+      }
+    ],
     action: {
       label: 'Deny access with a policy',
       to: '/php/guides/deny-or-allow-with-policies'
@@ -161,9 +193,25 @@ pbac.policies().save(settings, None).await?;`
     }
   },
   {
+    badge: 'Decision tracing',
+    icon: 'lucide:search-check',
     title: 'Explain an access decision',
     description:
-      'Read the decision reason and its trace to find the stored policy that denied access or the role that granted it. Trace values can be redacted in production.',
+      'Inspect the decision to understand why a permission was granted or denied.',
+    bullets: [
+      {
+        icon: 'lucide:code',
+        label: 'Read a stable reason code for the outcome.'
+      },
+      {
+        icon: 'lucide:list-tree',
+        label: 'Find the policy entry or role grant in the trace.'
+      },
+      {
+        icon: 'lucide:eye-off',
+        label: 'Redact names and IDs before logging traces in production.'
+      }
+    ],
     action: {
       label: 'Read decision traces',
       to: '/php/guides/find-out-why-access-was-decided'
