@@ -2,39 +2,46 @@
 // only set something up. The Go and Rust ones leave out the imports, and their helpers
 // are those of each repository's tests.
 const go = `func TestAccess(t *testing.T) {
-    ctx := newApp(t, withOrganisations).Context()
+    ctx := newApp(t).Context()
     dana := &User{ID: 1}
+    team := &Team{ID: 1}
+    other := &Team{ID: 2}
+    const ability = "repositories.write"
 
-    acme, globex := pbac.WithOrganisation(ctx, 1), pbac.WithOrganisation(ctx, 2)
-    fmt.Println(pbac.Allows(acme, dana, "repositories.write"))
+    scope := within(t, ctx, team)
+    fmt.Println(allows(t, scope, dana, ability))
 
-    member, _ := pbac.FindOrCreateOrganisationRole(ctx, 1, "member")
-    member.GivePermissionTo(ctx, "repositories.write")
-    pbac.AssignRole(ctx, dana, member)
+    place := pbac.In(team)
+    member := must(pbac.FindOrCreateRoleIn(ctx, place, "member"))
+    check(t, member.GivePermissionTo(ctx, ability))
+    check(t, pbac.AssignRoleIn(ctx, place, dana, member))
 
-    fmt.Println(pbac.Allows(acme, dana, "repositories.write"))
-    fmt.Println(pbac.Allows(globex, dana, "repositories.write"))
-    fmt.Println(pbac.LastDecision(globex).Reason())
+    fmt.Println(allows(t, scope, dana, ability))
+    otherScope := within(t, ctx, other)
+    fmt.Println(allows(t, otherScope, dana, ability))
+    fmt.Println(pbac.LastDecision(otherScope).Reason())
 }
 `;
 
-const rust = `#[laravel::test(app = common::with_organisations)]
+const rust = `#[laravel::test(app = common::create)]
 async fn access(app: Application) -> laravel::Result<()> {
     let (dana, ..) = fixtures().await?;
+    let (_, other, team) = contexts().await?;
     let pbac = app.resolve::<Pbac>().await;
-    let write = || pbac.allows(&dana, "repositories.write", None);
-    println!("{}", with_organisation(1, write()).await?);
+    let ability = "repositories.write";
+    let write = || pbac.allows(&dana, ability, None);
+    println!("{}", with_contexts([&team], write()).await?);
 
-    let member = Role::find_or_create("member", Some(1.into())).await?;
-    member
-        .give_permission_to("repositories.write", None)
-        .await?;
-    dana.assign_role(&member).await?;
+    let place = Place::of(&team);
+    let member = Role::find_or_create("member", place.clone()).await?;
+    member.give_permission_to(ability, None).await?;
+    dana.assign_role(&member, place).await?;
 
-    println!("{}", with_organisation(1, write()).await?);
-    println!("{}", with_organisation(2, write()).await?);
-    let decision = with_organisation(2, pbac.inspect(&dana, "repositories.write", None)).await?;
-    println!("{}", decision.unwrap().reason());
+    println!("{}", with_contexts([&team], write()).await?);
+    println!("{}", with_contexts([&other], write()).await?);
+    let inspect = pbac.inspect(&dana, ability, None);
+    let decision = with_contexts([&other], inspect).await?;
+    println!("{}", decision.expect("managed permission").reason());
     Ok(())
 }
 `;
@@ -48,23 +55,21 @@ export const terminals = [
     title: 'Tinker',
     terminal: [
       { prompt: '>' },
-      { command: 'use KirchDev\\Pbac\\{Facades\\Pbac, Models\\Role};' },
-      {
-        command:
-          "$check = fn () => Pbac::inContext($team, fn () => $dana->can('repositories.write', $api));"
-      },
+      { command: 'use KirchDev\\Pbac\\Facades\\Pbac;' },
+      { command: "$ability = 'repositories.write';" },
+      { command: '$write = fn () => $dana->can($ability, $api);' },
+      { command: '$check = fn () => Pbac::inContext($team, $write);' },
       { command: '$check()' },
       { output: '= \u001B[31mfalse\u001B[39m\n' },
-      {
-        command:
-          "Role::findOrCreate('member', $team)->givePermissionTo('repositories.write');"
-      },
-      { command: "$dana->assignRole('member', context: $team);" },
+      { command: "$roles = config('pbac.models.role');" },
+      { command: "$member = $roles::findOrCreate('member', $team);" },
+      { command: '$member->givePermissionTo($ability);' },
+      { command: '$dana->assignRole($member, context: $team);' },
       { command: '$check()' },
       { output: '= \u001B[32mtrue\u001B[39m\n' },
       {
         command:
-          "Pbac::policies()->save('freeze', appliesTo: 'all', permissions: ['repositories.write'], context: $team);"
+          "Pbac::policies()->save('freeze', 'all', permissions: [$ability], context: $team);"
       },
       { command: '$check()' },
       { output: '= \u001B[31mfalse\u001B[39m\n' },
@@ -84,11 +89,11 @@ export const terminals = [
       { command: "go test -run 'TestAccess$' -v ." },
       {
         output: `=== RUN   TestAccess
-${red('false')} <nil>
-${green('true')} <nil>
-${red('false')} <nil>
+${red('false')}
+${green('true')}
+${red('false')}
 pbac.no_matching_role_permission
---- PASS: TestAccess (0.00s)
+--- PASS: TestAccess (0.07s)
 PASS`
       }
     ]
@@ -107,7 +112,7 @@ ${green('true')}
 ${red('false')}
 pbac.no_matching_role_permission
 .
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s`
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s`
       }
     ]
   }
