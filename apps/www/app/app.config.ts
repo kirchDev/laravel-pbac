@@ -1,3 +1,4 @@
+import { showcase } from './showcase';
 import { terminals } from './terminals';
 
 export default defineAppConfig({
@@ -80,6 +81,11 @@ export default defineAppConfig({
       copyright: `© ${new Date().getFullYear()} IT-Dienstleistungen Titus Kirch`
     },
     landing: {
+      badge: {
+        label: 'Policy-based access control',
+        icon: 'lucide:shield-check',
+        variant: 'outline'
+      },
       headline: 'Who may do what, and where',
       description:
         'Roles and permissions for Laravel in PHP, Go and Rust. A role can belong to an organisation, a team or any other model.',
@@ -116,59 +122,82 @@ export default defineAppConfig({
           variant: 'outline'
         }
       ],
+      stats: [
+        {
+          value: String(terminals.length),
+          label: 'programming languages',
+          icon: 'lucide:code'
+        }
+      ],
       demo: {
         height: '27rem',
         // One per language of `command`, see app/components/DuxtLiveWindow.vue.
         tabs: terminals
       },
+      showcase,
       features: [
         {
-          title: 'Roles with a place',
+          title: 'Global roles',
           description:
-            'A role is global or belongs to exactly one organisation, team or other model. Two teams can each have their own member role.',
-          icon: 'lucide:building-2'
+            'Grant access across organisations with a role that applies in every context.',
+          icon: 'lucide:globe'
         },
         {
-          title: 'One check, several places',
+          title: 'Record-level grants',
           description:
-            'Access can come from the team, the organisation or a global role. Your code asks once.',
-          icon: 'lucide:layers'
-        },
-        {
-          title: 'Everything or single records',
-          description:
-            'Give a role every repository of its organisation, or only the three it looks after.',
+            'Grant a role access to specific repositories within its organisation.',
           icon: 'lucide:target'
         },
         {
-          title: 'Conditions',
+          title: 'Conditional grants',
           description:
-            'Limit a permission with a rule of your own, such as "only your own posts".',
+            'Limit a grant with an application rule, such as letting authors edit their own posts.',
           icon: 'lucide:filter'
-        },
-        {
-          title: 'Denials that always win',
-          description:
-            'A policy can block a permission for everyone, administrators included, and be switched off without a deployment.',
-          icon: 'lucide:shield-ban'
         },
         {
           title: 'Roles through teams',
           description:
-            'Give a team a role and its members have it too, or only its leads.',
+            'Grant a role to a team and choose which members inherit it, such as only team leads.',
           icon: 'lucide:users'
+        }
+      ],
+      highlightsTitle: 'Working with PBAC',
+      highlights: [
+        {
+          title: 'Laravel Gate integration',
+          description:
+            'Check PHP permissions through the Laravel Gate, including model checks and Blade directives.',
+          icon: 'lucide:plug'
         },
         {
-          title: 'Explains itself',
+          title: 'Shared database schema',
           description:
-            'Every decision has a reason and a trace that names the role or policy behind it.',
-          icon: 'lucide:search-check'
+            'Use the same roles, assignments, and permissions from PHP, Go, and Rust applications.',
+          icon: 'lucide:database'
         },
         {
-          title: 'No stale access',
+          title: 'Request-scoped cache',
           description:
-            'Results are remembered for one request only. Revoked access ends with the next one at the latest.',
+            'Reuse matching decisions within a PHP request. The next request evaluates access again.',
           icon: 'lucide:timer'
+        },
+        {
+          title: 'Policy controls',
+          description:
+            'Enable or disable stored policies from the console without deploying code.',
+          icon: 'lucide:toggle-left'
+        },
+        {
+          title: 'Configurable model keys',
+          description:
+            'Choose integer, UUID, or ULID keys before you run the PHP migrations.',
+          icon: 'lucide:key-round'
+        },
+        {
+          title: 'Laravel Boost',
+          description:
+            'Install package guidelines and a skill for coding agents through Laravel Boost.',
+          icon: 'lucide:book-open'
         }
       ]
     }
