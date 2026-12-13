@@ -13,6 +13,7 @@
 
 /* The terminal's lines are short. duxt has no setting for the window's width. */
 section:has(> #duxt-demo) > :not(h2) {
+  width: 100%;
   max-width: 56rem;
   margin-inline: auto;
 }

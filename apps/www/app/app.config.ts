@@ -132,7 +132,6 @@ export default defineAppConfig({
         }
       ],
       demo: {
-        height: '27rem',
         tabs: [phpTerminal]
       },
       showcase,
