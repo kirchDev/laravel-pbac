@@ -105,7 +105,7 @@ export default defineAppConfig({
           icon: 'lucide:arrow-right'
         },
         {
-          label: 'Compare packages',
+          label: 'Compare tools',
           to: '/getting-started/comparison',
           icon: 'lucide:scale',
           variant: 'outline'
