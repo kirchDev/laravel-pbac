@@ -135,6 +135,7 @@ export default defineAppConfig({
         tabs: [phpTerminal]
       },
       showcase,
+      featuresTitle: 'Access control features',
       features: [
         {
           title: 'Global roles',
