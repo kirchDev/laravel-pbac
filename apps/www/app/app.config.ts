@@ -132,10 +132,10 @@ export default defineAppConfig({
         }
       ],
       demo: {
-        height: '27rem',
         tabs: [phpTerminal]
       },
       showcase,
+      featuresTitle: 'Access control features',
       features: [
         {
           title: 'Global roles',
