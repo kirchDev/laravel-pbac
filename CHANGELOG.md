@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.12.0](https://github.com/kirchDev/laravel-pbac/compare/v0.11.2...v0.12.0) (2026-12-14)
+
+
+### Features
+
+* **docs:** add the generated brand assets ([#127](https://github.com/kirchDev/laravel-pbac/issues/127)) ([84d934f](https://github.com/kirchDev/laravel-pbac/commit/84d934fbf61c317728e0f384da36fcbab7a4552a))
+* **docs:** polish the PBAC landing page ([#131](https://github.com/kirchDev/laravel-pbac/issues/131)) ([5bcba11](https://github.com/kirchDev/laravel-pbac/commit/5bcba1199e35a2b19a6ffb2689805d070aef1cbe))
+* **docs:** shorten the landing terminal and consolidate features ([#133](https://github.com/kirchDev/laravel-pbac/issues/133)) ([f778ec3](https://github.com/kirchDev/laravel-pbac/commit/f778ec3ae15db2aad257e98fe74b5ed57ffb47af))
+* **docs:** showcase PBAC on the landing page ([#129](https://github.com/kirchDev/laravel-pbac/issues/129)) ([8b22a34](https://github.com/kirchDev/laravel-pbac/commit/8b22a3442902ef4f71d21ebe86470214a05a03b4))
+
+
+### Bug Fixes
+
+* **docs:** update duxt to 0.23.0 ([#130](https://github.com/kirchDev/laravel-pbac/issues/130)) ([2c32960](https://github.com/kirchDev/laravel-pbac/commit/2c32960684b0c4561f8ab2b8800e5e4696fbae2e))
+* **docs:** update duxt to 0.24.0 ([#132](https://github.com/kirchDev/laravel-pbac/issues/132)) ([fc16a4a](https://github.com/kirchDev/laravel-pbac/commit/fc16a4a89c97a582a64218ae0658c7508ca82cfb))
+* **docs:** update duxt to 0.24.1 ([#134](https://github.com/kirchDev/laravel-pbac/issues/134)) ([ea2ab4c](https://github.com/kirchDev/laravel-pbac/commit/ea2ab4c291da6af9d6835ec3dd8314c7822d9dd9))
+* **docs:** update duxt to 0.25.0 ([#135](https://github.com/kirchDev/laravel-pbac/issues/135)) ([c639a58](https://github.com/kirchDev/laravel-pbac/commit/c639a588a6c97ca1b127d89f421c2fe02343e3f0))
+
 ## [0.11.2](https://github.com/kirchDev/laravel-pbac/compare/v0.11.1...v0.11.2) (2026-12-13)
 
 
