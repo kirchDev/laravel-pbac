@@ -11,7 +11,6 @@ export default defineAppConfig({
       alt: 'laravel-pbac'
     },
     ogImage: { accent: '#e879f9', theme: 'dark' },
-    since: { hideOlder: false },
     locales: ['en-GB'],
     // The answer would go nowhere: the site is static and collects nothing.
     feedback: false,
