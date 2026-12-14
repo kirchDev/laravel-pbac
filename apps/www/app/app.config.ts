@@ -160,33 +160,30 @@ export default defineAppConfig({
           description:
             'Grant a role to a team and choose which members inherit it, such as only team leads.',
           icon: 'lucide:users'
-        }
-      ],
-      highlightsTitle: 'Working with PBAC',
-      highlights: [
+        },
         {
-          title: 'Check permissions with Laravel Gate and Blade',
+          title: 'Access policies',
+          description:
+            'Override role grants with a denial and lift it from the console when access can resume.',
+          icon: 'lucide:shield-ban'
+        },
+        {
+          title: 'Laravel Gate integration',
+          description:
+            'Check PHP permissions through the Laravel Gate, including model checks and Blade directives.',
           icon: 'lucide:plug'
         },
         {
-          title: 'Share roles and permissions across PHP, Go, and Rust',
+          title: 'Shared database schema',
+          description:
+            'Use the same roles, assignments, and permissions from PHP, Go, and Rust applications.',
           icon: 'lucide:database'
         },
         {
-          title: 'Reuse matching decisions within a PHP request',
+          title: 'Request-scoped cache',
+          description:
+            'Reuse matching decisions within a PHP request and evaluate access again on the next request.',
           icon: 'lucide:timer'
-        },
-        {
-          title: 'Enable or disable policies from the console',
-          icon: 'lucide:toggle-left'
-        },
-        {
-          title: 'Use integer, UUID, or ULID model keys',
-          icon: 'lucide:key-round'
-        },
-        {
-          title: 'Install package guidance through Laravel Boost',
-          icon: 'lucide:book-open'
         }
       ]
     }
