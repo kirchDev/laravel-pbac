@@ -62,6 +62,19 @@ export default defineNuxtConfig({
     }
   },
   hooks: {
+    'nitro:init': (nitro) => {
+      if (!nitro.options.static) return;
+
+      nitro.hooks.hook('prerender:routes', (routes) => {
+        // The crawler follows links to Development and never visits its previous URL.
+        // Include the redirects Duxt resolved for the versions in this build.
+        for (const [path, rule] of Object.entries(nitro.options.routeRules)) {
+          if (path.endsWith('/contributing/code-boundaries') && rule.redirect) {
+            routes.add(path);
+          }
+        }
+      });
+    },
     'content:file:beforeParse': ({ file, collection }) => {
       if (typeof file.body !== 'string') return;
 

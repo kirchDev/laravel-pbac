@@ -1,18 +1,12 @@
 :root {
-  /* The indigo of the README's badges, #4f46e5. */
-  --primary: oklch(0.511 0.23 277);
+  /* Accent colors from docs/_assets/brand/brand.json. */
+  --primary: #c026d3;
   --primary-foreground: oklch(1 0 0);
-  --ring: oklch(0.511 0.23 277);
+  --ring: var(--primary);
 }
 
 .dark {
-  --primary: oklch(0.644 0.178 281);
+  --primary: #e879f9;
   --primary-foreground: oklch(0.205 0 0);
-  --ring: oklch(0.644 0.178 281);
-}
-
-/* The terminal's lines are short. duxt has no setting for the window's width. */
-section:has(> #duxt-demo) > :not(h2) {
-  max-width: 56rem;
-  margin-inline: auto;
+  --ring: var(--primary);
 }

@@ -1,10 +1,16 @@
-import { terminals } from './terminals';
+import { editions } from '../sources/editions';
+import { showcase } from './showcase';
+import { phpTerminal } from './terminals';
 
 export default defineAppConfig({
   duxt: {
     title: 'laravel-pbac',
-    ogImage: { accent: '#6366f1', theme: 'dark' },
-    since: { hideOlder: false },
+    logo: {
+      src: '/wordmark.svg',
+      srcDark: '/wordmark-dark.svg',
+      alt: 'laravel-pbac'
+    },
+    ogImage: { accent: '#e879f9', theme: 'dark' },
     locales: ['en-GB'],
     // The answer would go nowhere: the site is static and collects nothing.
     feedback: false,
@@ -75,6 +81,12 @@ export default defineAppConfig({
       copyright: `© ${new Date().getFullYear()} IT-Dienstleistungen Titus Kirch`
     },
     landing: {
+      badge: {
+        label: '{version} released',
+        icon: 'lucide:rocket',
+        variant: 'default',
+        to: '/php/releases'
+      },
       headline: 'Who may do what, and where',
       description:
         'Roles and permissions for Laravel in PHP, Go and Rust. A role can belong to an organisation, a team or any other model.',
@@ -111,58 +123,65 @@ export default defineAppConfig({
           variant: 'outline'
         }
       ],
+      stats: [
+        {
+          value: String(editions.items.length),
+          label: 'programming languages',
+          icon: 'lucide:code'
+        }
+      ],
       demo: {
-        height: '27rem',
-        // One per language of `command`, see app/components/DuxtLiveWindow.vue.
-        tabs: terminals
+        tabs: [phpTerminal]
       },
+      showcase,
+      featuresTitle: 'Access control features',
       features: [
         {
-          title: 'Roles with a place',
+          title: 'Global roles',
           description:
-            'A role is global or belongs to exactly one organisation, team or other model. Two teams can each have their own member role.',
-          icon: 'lucide:building-2'
+            'Grant access across organisations with a role that applies in every context.',
+          icon: 'lucide:globe'
         },
         {
-          title: 'One check, several places',
+          title: 'Record-level grants',
           description:
-            'Access can come from the team, the organisation or a global role. Your code asks once.',
-          icon: 'lucide:layers'
-        },
-        {
-          title: 'Everything or single records',
-          description:
-            'Give a role every repository of its organisation, or only the three it looks after.',
+            'Grant a role access to specific repositories within its organisation.',
           icon: 'lucide:target'
         },
         {
-          title: 'Conditions',
+          title: 'Conditional grants',
           description:
-            'Limit a permission with a rule of your own, such as "only your own posts".',
+            'Limit a grant with an application rule, such as letting authors edit their own posts.',
           icon: 'lucide:filter'
-        },
-        {
-          title: 'Denials that always win',
-          description:
-            'A policy can block a permission for everyone, administrators included, and be switched off without a deployment.',
-          icon: 'lucide:shield-ban'
         },
         {
           title: 'Roles through teams',
           description:
-            'Give a team a role and its members have it too, or only its leads.',
+            'Grant a role to a team and choose which members inherit it, such as only team leads.',
           icon: 'lucide:users'
         },
         {
-          title: 'Explains itself',
+          title: 'Access policies',
           description:
-            'Every decision has a reason and a trace that names the role or policy behind it.',
-          icon: 'lucide:search-check'
+            'Override role grants with a denial and lift it from the console when access can resume.',
+          icon: 'lucide:shield-ban'
         },
         {
-          title: 'No stale access',
+          title: 'Laravel Gate integration',
           description:
-            'Results are remembered for one request only. Revoked access ends with the next one at the latest.',
+            'Check PHP permissions through the Laravel Gate, including model checks and Blade directives.',
+          icon: 'lucide:plug'
+        },
+        {
+          title: 'Shared database schema',
+          description:
+            'Use the same roles, assignments, and permissions from PHP, Go, and Rust applications.',
+          icon: 'lucide:database'
+        },
+        {
+          title: 'Request-scoped cache',
+          description:
+            'Reuse matching decisions within a PHP request and evaluate access again on the next request.',
           icon: 'lucide:timer'
         }
       ]
