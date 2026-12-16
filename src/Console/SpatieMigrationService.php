@@ -120,12 +120,17 @@ final class SpatieMigrationService
                     $this->connection->statement("LOCK TABLE {$table} IN SHARE ROW EXCLUSIVE MODE");
                 }
                 $this->sourceNameExpression = $this->collatedSourceName();
-                $conflicts = $this->planRoleImport();
+                [$conflicts, $guardConflicts] = $this->planRoleImport();
                 if ($collapse) {
                     $conflicts = [...$conflicts, ...$this->directRoleConflicts()];
                 }
-                if ($conflicts !== []) {
-                    throw new RuntimeException('Conflicting roles: '.implode(', ', array_unique($conflicts)));
+                if ($conflicts !== [] || $guardConflicts !== []) {
+                    $message = 'Conflicting roles: '.implode(', ', array_unique([...$conflicts, ...$guardConflicts]));
+                    if ($guardConflicts !== []) {
+                        $message .= '. Use --guard to select one guard, --guard-prefix to prefix names, or --merge-guards to allow the merges.';
+                    }
+
+                    throw new RuntimeException($message);
                 }
                 $stats['permissions'] = $this->migratePermissions();
                 $stats['roles'] = $this->migrateRoles();
@@ -272,7 +277,7 @@ final class SpatieMigrationService
         return $count;
     }
 
-    /** @return list<string> */
+    /** @return array{list<string>, list<string>} */
     private function planRoleImport(): array
     {
         $teamAssignments = collect();
@@ -295,10 +300,18 @@ final class SpatieMigrationService
         $this->teamCopies = [];
         $this->teamCopyIds = [];
         $conflicts = [];
+        $guardConflicts = [];
         foreach ($names as $spelling) {
             $definitions = (clone $source)->where($this->connection->raw($this->sourceNameExpression), $spelling)
                 ->orderBy('id')->get();
             if (! $this->options->withTeams) {
+                if (! $this->options->mergeGuards) {
+                    $guards = $definitions->pluck('guard_name')->map(fn ($guard) => (string) $guard)->uniqueStrict()->sort(SORT_STRING);
+                    if ($guards->count() > 1) {
+                        $guardNames = $guards->map(fn (string $guard) => $guard === '' ? '<none>' : $guard)->implode(', ');
+                        $guardConflicts[] = $spelling.' (guards: '.$guardNames.')';
+                    }
+                }
                 $destination = $this->connection->table($this->options->targetTables['roles'])->where('name', $spelling)->whereNull('context_type')->value('id');
                 if ($destination !== null && ! $this->matchesSourceGrants($destination, $definitions->flatMap(fn ($row) => $this->sourceGrantIds($row->id))->all())) {
                     $conflicts[] = $spelling;
@@ -344,7 +357,7 @@ final class SpatieMigrationService
             }
         }
 
-        return $conflicts;
+        return [$conflicts, $guardConflicts];
     }
 
     /** @return literal-string */
