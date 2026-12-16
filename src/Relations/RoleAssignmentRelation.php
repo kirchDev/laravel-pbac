@@ -8,10 +8,12 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Support\Collection;
+use InvalidArgumentException;
 use KirchDev\Pbac\Models\RoleAssignment;
 use KirchDev\Pbac\Relations\Concerns\ValidatesMorphKeys;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\MorphKey;
+use RuntimeException;
 
 /**
  * @internal
@@ -95,7 +97,17 @@ class RoleAssignmentRelation extends MorphToMany
         $this->assertNoOrPivotFilters();
         $this->assertHolder();
 
-        parent::attach($ids, $attributes, $touch);
+        $this->parent->getConnection()->transaction(fn () => parent::attach($ids, $attributes, $touch));
+    }
+
+    /** @param array<string, mixed> $attributes */
+    protected function attachUsingCustomClass($ids, array $attributes): void
+    {
+        foreach ($this->formatAttachRecords($this->parseIds($ids), $attributes) as $record) {
+            if (! $this->newPivot($record)->save()) {
+                throw new RuntimeException('Role assignment save was cancelled.');
+            }
+        }
     }
 
     public function detach($ids = null, $touch = true)
@@ -116,7 +128,7 @@ class RoleAssignmentRelation extends MorphToMany
         $this->assertHolder();
         $this->formatAttachRecords($this->parseIds($ids), []);
 
-        return parent::sync($ids, $detaching);
+        return $this->parent->getConnection()->transaction(fn () => parent::sync($ids, $detaching));
     }
 
     /** @return array<string, mixed> */
@@ -126,13 +138,14 @@ class RoleAssignmentRelation extends MorphToMany
         $this->assertHolder();
         $this->formatAttachRecords($this->parseIds($ids), []);
 
-        return parent::toggle($ids, $touch);
+        return $this->parent->getConnection()->transaction(fn () => parent::toggle($ids, $touch));
     }
 
     /** @param array<string, mixed> $attributes */
     public function updateExistingPivot($id, array $attributes, $touch = true)
     {
         $this->validateMorphWrite($attributes);
+        $this->assertIdentity($this->parseId($id), $attributes);
 
         return parent::updateExistingPivot($id, $attributes, $touch);
     }
@@ -143,8 +156,11 @@ class RoleAssignmentRelation extends MorphToMany
      */
     protected function formatAttachRecord($key, $value, $attributes, $hasTimestamps)
     {
+        $id = is_array($value) ? $key : $value;
+        $this->assertIdentity($id, $attributes, is_array($value) ? $value : []);
         $record = parent::formatAttachRecord($key, $value, $attributes, $hasTimestamps);
         MorphKey::assertHolder($record[$this->foreignPivotKey], $this->related->getConnection());
+        $this->assertIdentity($id, $record);
 
         return $record;
     }
@@ -173,5 +189,34 @@ class RoleAssignmentRelation extends MorphToMany
     {
         $this->assertValidMorphFilter('holder');
         MorphKey::assertHolder($this->parent->getAttribute($this->parentKey), $this->related->getConnection());
+    }
+
+    /** @param array<string, mixed> ...$attributeSets */
+    private function assertIdentity(mixed $id, array ...$attributeSets): void
+    {
+        $identity = [
+            $this->relatedPivotKey => $id,
+            $this->foreignPivotKey => $this->parent->getAttribute($this->parentKey),
+            $this->morphType => $this->morphClass,
+        ];
+        foreach ($this->pivotValues as ['column' => $column, 'value' => $value]) {
+            if (array_key_exists($column, $identity)) {
+                $this->assertIdentityValue($identity[$column], $value);
+            }
+        }
+        foreach ($attributeSets as $attributes) {
+            foreach (array_intersect_key($attributes, $identity) as $column => $value) {
+                $this->assertIdentityValue($identity[$column], $value);
+            }
+        }
+    }
+
+    private function assertIdentityValue(mixed $expected, mixed $value): void
+    {
+        if ((! is_int($expected) && ! is_string($expected))
+            || (! is_int($value) && ! is_string($value))
+            || (string) $value !== (string) $expected) {
+            throw new InvalidArgumentException('The role assignment identity must match the role and holder of the relationship.');
+        }
     }
 }
