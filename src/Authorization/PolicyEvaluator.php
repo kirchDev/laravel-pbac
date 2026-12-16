@@ -120,7 +120,7 @@ final readonly class PolicyEvaluator
             if ($activeIds === null) {
                 $activeIds = ModelIdentifier::index($contexts);
                 $record = Target::modelFromArguments($arguments);
-                $recordId = $record === null ? null : ModelIdentifier::fromModel($record);
+                $recordId = Target::identifier($record);
                 $recordContexts = Target::contextIdentifiers($record);
             }
             if ($this->scopeAllows($entry, $recordId, $activeIds, $recordContexts) !== null) {

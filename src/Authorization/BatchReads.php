@@ -64,14 +64,14 @@ final class BatchReads
      * @param  array<string, ModelIdentifier>  $activeIds
      * @return iterable<stdClass>
      */
-    public function grants(Model $actor, Model $permission, ModelIdentifier $target, array $activeIds): iterable
+    public function grants(Model $actor, Model $permission, ?ModelIdentifier $target, array $activeIds): iterable
     {
         $this->grants ??= $this->roles->grantsFor($actor, $permission, $activeIds)->groupBy(
             static fn (stdClass $row): string => $row->target_type === null ? '' : ModelIdentifier::keyFor($row->target_type, $row->target_id),
             preserveKeys: true,
         );
         $untargeted = $this->grants->get('') ?? collect();
-        $targeted = $this->grants->get($target->key());
+        $targeted = $target === null ? null : $this->grants->get($target->key());
 
         return $targeted === null ? $untargeted : $untargeted->union($targeted)->sortKeys();
     }
