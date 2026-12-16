@@ -30,11 +30,10 @@ final readonly class PolicyEvaluator
 
         $permission = $this->permissions->resolve($ability);
         $permissionId = $permission === null ? null : ModelIdentifier::persistedKey($permission);
-        $audience = $user === null ? 'guests' : 'users';
         $allowed = null;
         $recordKey = $recordId?->key();
         foreach ($entries as $entry) {
-            if ($entry->applies_to !== 'all' && $entry->applies_to !== $audience) {
+            if (! $this->appliesToActor($entry, $user)) {
                 continue;
             }
             if (! $entry->all_permissions && ($permissionId === null || ! isset($entry->permissions[$permissionId]))) {
@@ -77,6 +76,22 @@ final readonly class PolicyEvaluator
         }
 
         return $allowed === null ? null : Decision::allow('pbac.policy_allowed', $this->trace('policy_allowed', $allowed));
+    }
+
+    public function hasAllPermissionsPolicyFor(mixed $actor): bool
+    {
+        foreach ($this->store->enabledEntries() as $entry) {
+            if ($entry->all_permissions && $this->appliesToActor($entry, $actor)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function appliesToActor(stdClass $entry, mixed $actor): bool
+    {
+        return $entry->applies_to === 'all' || $entry->applies_to === ($actor === null ? 'guests' : 'users');
     }
 
     private function trace(string $step, stdClass $entry): DecisionTrace
