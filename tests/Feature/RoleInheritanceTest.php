@@ -86,7 +86,10 @@ it('accepts a model class or its registered morph alias for existing assignments
     } finally {
         Relation::morphMap($originalMap, merge: false);
     }
-})->with([Team::class, 'pbac-test-team']);
+})->with([
+    'model class' => [Team::class],
+    'morph alias' => ['pbac-test-team'],
+]);
 
 it('keeps independent restrictions and clears cached access when either assignment disappears', function () {
     config(['pbac.inheritance.holders' => [Team::class]]);
