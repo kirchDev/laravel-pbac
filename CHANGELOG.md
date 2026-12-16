@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Validate holder and target morph keys on every supported database. Writes with
+  incompatible keys now throw, including on SQLite. Checks ignore incompatible
+  holder keys and can still evaluate untargeted grants for incompatible target keys.
+- If you ran MySQL without strict mode, compare stored holder and target keys with
+  your application's identities. Previously coerced values require manual review.
+
 ## [0.8.1](https://github.com/kirchDev/laravel-pbac/compare/v0.8.0...v0.8.1) (2026-12-11)
 
 
