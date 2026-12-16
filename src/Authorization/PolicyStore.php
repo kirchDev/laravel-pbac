@@ -15,6 +15,7 @@ use KirchDev\Pbac\Contracts\AccessPolicy;
 use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Support\DatabaseTransactions;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use KirchDev\Pbac\Support\PermissionName;
 use stdClass;
 use WeakMap;
 
@@ -88,7 +89,7 @@ final class PolicyStore implements Resettable
             $key = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
             $rows = [];
             foreach ($permissions as $ability) {
-                $permissionId = $permission::query()->where('name', $ability)->firstOrFail()->getKey();
+                $permissionId = PermissionName::findOrFail($permission::query(), $ability)->getKey();
                 $rows[$permissionId] = [$policyKey => $id, $key => $permissionId];
             }
             $links->insert(array_values($rows));

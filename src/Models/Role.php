@@ -13,6 +13,8 @@ use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PermissionConditions;
 use KirchDev\Pbac\Relations\RolePermissionRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use KirchDev\Pbac\Support\MorphKey;
+use KirchDev\Pbac\Support\PermissionName;
 
 /**
  * @template TPermissionModel of Permission = Permission
@@ -145,6 +147,9 @@ class Role extends Model
         $this->assertPersisted();
         PermissionConditions::assertRegistered($when);
         $identifier = $target === null ? null : ModelIdentifier::fromModel($target);
+        if ($identifier !== null) {
+            MorphKey::assertTarget($identifier->id, $this->getConnection());
+        }
         /** @var class-string<Permission> $permissionModel */
         $permissionModel = config('pbac.models.permission', Permission::class);
         $permission = $permission instanceof Permission
@@ -161,8 +166,11 @@ class Role extends Model
 
     public function revokePermissionTo(Permission|string $permission, ?Model $target = null): static
     {
-        $permission = $this->resolvePermission($permission);
         $target = $target ? ModelIdentifier::fromModel($target) : null;
+        if ($target !== null) {
+            MorphKey::assertTarget($target->id, DB::connection());
+        }
+        $permission = $this->resolvePermission($permission);
 
         $this->assertPersisted();
 
@@ -189,10 +197,13 @@ class Role extends Model
 
     public function hasPermissionTo(Permission|string $permission, ?Model $target = null): bool
     {
-        $permission = $this->resolvePermission($permission);
         $target = $target ? ModelIdentifier::fromModel($target) : null;
 
         $this->assertPersisted();
+        if ($target !== null && ! MorphKey::fitsTarget($target->id, DB::connection())) {
+            return false;
+        }
+        $permission = $this->resolvePermission($permission);
 
         if ($permission === null) {
             return false;
@@ -221,7 +232,7 @@ class Role extends Model
         /** @var class-string<Permission> $permissionModel */
         $permissionModel = config('pbac.models.permission', Permission::class);
 
-        return $permissionModel::query()->useWritePdo()->where('name', $permission)->first();
+        return PermissionName::find($permissionModel::query()->useWritePdo(), $permission);
     }
 
     private function assertPersisted(): void

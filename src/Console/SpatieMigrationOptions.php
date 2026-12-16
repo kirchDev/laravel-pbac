@@ -32,5 +32,6 @@ final readonly class SpatieMigrationOptions
         public ?string $teamModel = null,
         public bool $explicitTeamColumn = false,
         public array $sourceColumns = ['role_pivot' => 'role_id', 'permission_pivot' => 'permission_id', 'model_morph' => 'model_id'],
+        public bool $mergeGuards = false,
     ) {}
 }
