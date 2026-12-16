@@ -175,6 +175,92 @@ it('accepts a login itself as the actor without resolving a second hop', functio
     expect($login->can('people.read'))->toBeTrue();
 });
 
+it('inspects a batch as the mapped actor using one resolution per call', function () {
+    $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
+    $person = ActorLogin::create(['name' => 'Person', 'email' => 'person@example.test']);
+    $person->assignRole(Role::findOrCreate('reader')->givePermissionTo('people.read'), global: true);
+    $person->resolveActor = fn () => throw new LogicException('The mapped actor must be used as is.');
+    $resolutions = 0;
+    $login->resolveActor = function () use ($person, &$resolutions): Model {
+        $resolutions++;
+
+        return $person;
+    };
+    $records = collect(['first' => projectContext(1), 'second' => projectContext(2)]);
+
+    expect(Pbac::inspectMany($login, 'people.read', $records)->map->allowed()->all())
+        ->toBe(['first' => true, 'second' => true])
+        ->and($resolutions)->toBe(1);
+
+    $login->resolveActor = fn () => Team::create(['name' => 'Other person']);
+
+    expect(Pbac::inspectMany($login, 'people.read', $records)->map->allowed()->all())
+        ->toBe(['first' => false, 'second' => false]);
+});
+
+it('preserves per-record Gate decisions when batch actor resolution fails', function () {
+    Exceptions::fake();
+    $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
+    $login->resolveActor = fn () => throw new RuntimeException('Actor unavailable');
+    $context = projectContext(1);
+    $record = ContextOwnedProject::findOrFail(projectContext(2)->getKey());
+    $record->ownerContext = $context;
+    $outside = projectContext(3);
+    config(['pbac.policies' => ['example' => ExampleAccessPolicy::class]]);
+    Pbac::policies()->save('example', 'users', allPermissions: true, context: $context);
+    app()->instance(ExampleAccessPolicy::class, new ExampleAccessPolicy(
+        fn () => throw new LogicException('A policy callback must not run without the mapped actor.'),
+    ));
+
+    expect(Pbac::inspectMany($login, 'native.view', collect())->isEmpty())->toBeTrue();
+    Exceptions::assertReportedCount(0);
+
+    $decisions = Pbac::inspectMany($login, 'native.view', collect([
+        'owned' => $record,
+        'outside' => $outside,
+        'repeated' => $record,
+    ]));
+
+    expect($decisions->keys()->all())->toBe(['owned', 'outside', 'repeated'])
+        ->and($decisions['owned']?->reason())->toBe('pbac.actor_resolution_failed')
+        ->and($decisions['outside'])->toBeNull()
+        ->and($decisions['repeated']?->reason())->toBe('pbac.actor_resolution_failed');
+    Exceptions::assertReportedCount(1);
+});
+
+it('discovers permission candidates for the mapped actor and propagates mapping failures', function () {
+    $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
+    $person = Team::create(['name' => 'Person']);
+    $context = projectContext(1);
+    $role = Role::findOrCreate('reader', $context)->givePermissionTo('people.read');
+    $person->assignRole($role, context: $context);
+    $login->resolveActor = fn () => $person;
+
+    $candidates = Pbac::permissionCandidates($login, 'people.read', $context->getMorphClass());
+
+    expect(array_column($candidates->contexts, 'id'))->toBe(['1']);
+
+    $login->resolveActor = fn () => throw new RuntimeException('Actor unavailable');
+
+    expect(fn () => Pbac::permissionCandidates($login, 'people.read', $context->getMorphClass()))
+        ->toThrow(RuntimeException::class, 'Actor unavailable');
+});
+
+it('discovers role contexts for the mapped actor and propagates mapping failures', function () {
+    $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
+    $person = Team::create(['name' => 'Person']);
+    $context = projectContext(1);
+    $person->assignRole(Role::findOrCreate('reader', $context), context: $context);
+    $login->resolveActor = fn () => $person;
+
+    expect(array_column(Pbac::roleContexts($login, $context->getMorphClass()), 'id'))->toBe(['1']);
+
+    $login->resolveActor = fn () => new Team;
+
+    expect(fn () => Pbac::roleContexts($login, $context->getMorphClass()))
+        ->toThrow(RuntimeException::class, 'Expected a persisted PBAC actor model.');
+});
+
 it('rejects an unsaved or unidentifiable actor', function (bool $exists) {
     Exceptions::fake();
     $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
