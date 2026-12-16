@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Gate;
+use KirchDev\Pbac\Contracts\Authorizer;
 use KirchDev\Pbac\Contracts\PermissionCondition;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Permission;
@@ -33,7 +36,7 @@ it('limits scoped role grants to the intersection of active and record contexts'
     $team = Team::unguarded(fn () => Team::create(['id' => $workspace->getKey(), 'name' => 'Team']));
     $foreign = Project::create(['name' => 'Foreign workspace']);
     $target = ContextOwnedProject::findOrFail(Project::create(['name' => 'Document'])->getKey());
-    $target->ownerContext = [$workspace, $foreign, $workspace];
+    $target->ownerContext = [$workspace, null, $foreign, $workspace];
     $user->assignRole(Role::findOrCreate('editor', $team)->givePermissionTo('team-only'), context: $team);
     $user->assignRole(Role::findOrCreate('editor', $workspace)->givePermissionTo('workspace-only'), context: $workspace);
     $user->assignRole(Role::findOrCreate('editor', $foreign)->givePermissionTo('foreign-only'), context: $foreign);
@@ -43,7 +46,7 @@ it('limits scoped role grants to the intersection of active and record contexts'
         expect($user->can('workspace-only', $target))->toBeTrue()
             ->and($user->can('team-only', $target))->toBeFalse()
             ->and($user->can('foreign-only', $target))->toBeFalse();
-        foreach ([[], null] as $owners) {
+        foreach ([[], null, [null]] as $owners) {
             $target->ownerContext = $owners;
             expect($user->can('workspace-only', $target))->toBeFalse()
                 ->and($user->can('read', $target))->toBeTrue();
@@ -59,6 +62,45 @@ it('denies a check when a record names an unsaved context with a matching key', 
     $user->assignRole(Role::findOrCreate('reader')->givePermissionTo('read'), global: true);
 
     expect(Pbac::inContext($workspace, fn () => $user->can('read', $target)))->toBeFalse();
+});
+
+it('reports failed target context resolution and retries after a cached grant', function () {
+    $exceptions = Exceptions::fake();
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $target = ContextOwnedProject::findOrFail(Project::create(['name' => 'Document'])->getKey());
+    $user->assignRole(Role::findOrCreate('reader')->givePermissionTo('read'), global: true);
+    expect($user->can('read', $target))->toBeTrue();
+
+    $target->contextFailure = $error = new RuntimeException('Unable to load owner');
+    $response = Gate::forUser($user)->inspect('read', $target);
+
+    expect($response->denied())->toBeTrue()
+        ->and($response->message())->toBe('pbac.context_resolution_failed')
+        ->and(Pbac::lastDecision()?->trace()->visible())->toBe([
+            ['step' => 'context_resolution_failed', 'context' => []],
+        ]);
+    $exceptions->assertReported(fn (RuntimeException $reported) => $reported === $error);
+    $exceptions->assertReportedCount(1);
+
+    $target->contextFailure = null;
+    expect($user->can('read', $target))->toBeTrue();
+});
+
+it('preserves unmanaged Gate fall-through after target context resolution fails', function () {
+    Exceptions::fake();
+    config(['pbac.policies' => ['reader' => ExampleAccessPolicy::class]]);
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $target = ContextOwnedProject::findOrFail(Project::create(['name' => 'Document'])->getKey());
+    $target->contextFailure = new RuntimeException('Unable to load owner');
+    Gate::define('native', fn (?User $user) => true);
+    $store = Pbac::policies();
+    $store->save('reader', 'guests', allPermissions: true);
+
+    expect($user->can('native', $target))->toBeTrue()
+        ->and(app(Authorizer::class)->inspect('invalid actor', 'native', [$target])?->reason())->toBe('pbac.actor_not_model');
+
+    $store->save('reader', 'users', allPermissions: true);
+    expect(Gate::forUser($user)->inspect('native', $target)->message())->toBe('pbac.context_resolution_failed');
 });
 
 it('checks active-only and record-only policy denials before granting access', function () {

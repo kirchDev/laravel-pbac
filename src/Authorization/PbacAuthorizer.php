@@ -34,17 +34,24 @@ final class PbacAuthorizer implements Authorizer
         $contexts = $this->manager->currentContexts();
         try {
             $activeIds = ModelIdentifier::index($contexts);
+        } catch (Throwable) {
+            return $this->publishDecision($actor, $ability, $this->policyLoadFailure());
+        }
+
+        try {
             $recordContexts = $record instanceof HasPbacContext ? $this->recordContexts($record) : null;
-            $effectiveContexts = $recordContexts === null ? $activeIds : array_intersect_key($activeIds, $recordContexts);
+        } catch (Throwable $failure) {
+            return $this->publishDecision($actor, $ability, $this->contextResolutionFailure($actor, $ability, $failure));
+        }
+
+        $effectiveContexts = $recordContexts === null ? $activeIds : array_intersect_key($activeIds, $recordContexts);
+        try {
             $policy = $this->policies->inspect($actor, $ability, $arguments, $contexts, $target, $record, $activeIds, $recordContexts);
         } catch (Throwable) {
-            $policy = Decision::deny('pbac.policy_denied', (new DecisionTrace)->add('policy_load_failed'));
+            $policy = $this->policyLoadFailure();
         }
         if ($policy !== null) {
-            $this->remember($policy);
-            $this->logDecision($actor, $ability, $policy);
-
-            return $policy;
+            return $this->publishDecision($actor, $ability, $policy);
         }
 
         $cacheKey = $this->cacheKey($actor, $ability, $target, $effectiveContexts);
@@ -61,6 +68,12 @@ final class PbacAuthorizer implements Authorizer
         if ($cacheable) {
             $this->cache->put($cacheKey, $decision);
         }
+
+        return $this->publishDecision($actor, $ability, $decision);
+    }
+
+    private function publishDecision(mixed $actor, string $ability, ?Decision $decision): ?Decision
+    {
         $this->remember($decision);
         $this->logDecision($actor, $ability, $decision);
 
@@ -72,8 +85,9 @@ final class PbacAuthorizer implements Authorizer
     {
         $trace = new DecisionTrace;
 
-        if ($actor !== null && ! $actor instanceof Model) {
-            return Decision::deny('pbac.actor_not_model', $trace->add('actor_not_model'));
+        $invalidActor = $this->invalidActorDecision($actor, $trace);
+        if ($invalidActor !== null) {
+            return $invalidActor;
         }
 
         $permission = $this->permission($ability);
@@ -102,6 +116,32 @@ final class PbacAuthorizer implements Authorizer
     private function permission(string $ability): ?Model
     {
         return $this->permissions->resolve($ability);
+    }
+
+    private function policyLoadFailure(): Decision
+    {
+        return Decision::deny('pbac.policy_denied', (new DecisionTrace)->add('policy_load_failed'));
+    }
+
+    private function contextResolutionFailure(mixed $actor, string $ability, Throwable $failure): ?Decision
+    {
+        rescue(fn () => report($failure), report: false);
+
+        $unmanaged = config('pbac.gate.manage_existing_permissions_only', true)
+            && rescue(fn () => $this->permission($ability) === null && ! $this->policies->hasAllPermissionsPolicyFor($actor), false, report: false);
+
+        $trace = new DecisionTrace;
+
+        return $unmanaged
+            ? $this->invalidActorDecision($actor, $trace)
+            : Decision::deny('pbac.context_resolution_failed', $trace->add('context_resolution_failed'));
+    }
+
+    private function invalidActorDecision(mixed $actor, DecisionTrace $trace): ?Decision
+    {
+        return $actor !== null && ! $actor instanceof Model
+            ? Decision::deny('pbac.actor_not_model', $trace->add('actor_not_model'))
+            : null;
     }
 
     private function remember(?Decision $decision): void
@@ -144,7 +184,9 @@ final class PbacAuthorizer implements Authorizer
     {
         $contexts = $record->pbacContext();
 
-        return ModelIdentifier::index(is_array($contexts) ? $contexts : ($contexts === null ? [] : [$contexts]));
+        return ModelIdentifier::index(is_array($contexts)
+            ? array_values(array_filter($contexts, static fn (mixed $context): bool => $context !== null))
+            : ($contexts === null ? [] : [$contexts]));
     }
 
     /** @param array<string, ModelIdentifier> $contexts */
