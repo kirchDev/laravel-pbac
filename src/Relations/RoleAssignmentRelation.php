@@ -26,6 +26,8 @@ use RuntimeException;
  */
 class RoleAssignmentRelation extends MorphToMany
 {
+    use RejectsOrPivotWrites;
+
     /** @use ValidatesMorphKeys<TRelated, TAssignment> */
     use ValidatesMorphKeys;
 
@@ -92,6 +94,7 @@ class RoleAssignmentRelation extends MorphToMany
     /** @param array<string, mixed> $attributes */
     public function attach($ids, array $attributes = [], $touch = true): void
     {
+        $this->assertNoOrPivotFilters();
         $this->assertHolder();
 
         $this->parent->getConnection()->transaction(fn () => parent::attach($ids, $attributes, $touch));
@@ -109,6 +112,7 @@ class RoleAssignmentRelation extends MorphToMany
 
     public function detach($ids = null, $touch = true)
     {
+        $this->assertNoOrPivotFilters();
         $this->assertHolder();
 
         return parent::detach($ids, $touch);
@@ -120,6 +124,7 @@ class RoleAssignmentRelation extends MorphToMany
      */
     public function sync($ids, $detaching = true)
     {
+        $this->assertNoOrPivotFilters();
         $this->assertHolder();
         $this->formatAttachRecords($this->parseIds($ids), []);
 
@@ -129,6 +134,7 @@ class RoleAssignmentRelation extends MorphToMany
     /** @return array<string, mixed> */
     public function toggle($ids, $touch = true)
     {
+        $this->assertNoOrPivotFilters();
         $this->assertHolder();
         $this->formatAttachRecords($this->parseIds($ids), []);
 
@@ -172,6 +178,7 @@ class RoleAssignmentRelation extends MorphToMany
     /** @param array<string, mixed> $attributes */
     protected function validateMorphWrite(array $attributes): void
     {
+        $this->assertNoOrPivotFilters();
         $this->assertHolder();
         if (array_key_exists($this->foreignPivotKey, $attributes)) {
             MorphKey::assertHolder($attributes[$this->foreignPivotKey], $this->related->getConnection());

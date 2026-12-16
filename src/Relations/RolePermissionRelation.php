@@ -22,6 +22,8 @@ use RuntimeException;
  */
 class RolePermissionRelation extends BelongsToMany
 {
+    use RejectsOrPivotWrites;
+
     /** @use ValidatesMorphKeys<TRelated, TGrant> */
     use ValidatesMorphKeys;
 
@@ -46,6 +48,7 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     public function attach($ids, array $attributes = [], $touch = true): void
     {
+        $this->assertNoOrPivotFilters();
         $this->assertValidMorphFilter('target');
         $records = $this->formatAttachRecords($this->parseIds($ids), $attributes);
         $this->parent->getConnection()->transaction(fn () => $this->saveGrants($records, $touch));
@@ -155,6 +158,7 @@ class RolePermissionRelation extends BelongsToMany
 
     private function validateRecords(mixed $ids): void
     {
+        $this->assertNoOrPivotFilters();
         $this->assertValidMorphFilter('target');
         $this->assertUnfiltered();
         foreach ($this->formatRecordsList($this->parseIds($ids)) as $attributes) {
@@ -184,12 +188,14 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     protected function validateMorphWrite(array $attributes): void
     {
+        $this->assertNoOrPivotFilters();
         $this->assertValidMorphFilter('target');
         $this->assertTargetAttribute($attributes);
     }
 
     public function detach($ids = null, $touch = true)
     {
+        $this->assertNoOrPivotFilters();
         $this->assertValidMorphFilter('target');
 
         return parent::detach($ids, $touch);
@@ -228,6 +234,7 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     public function updateExistingPivot($id, array $attributes, $touch = true): int
     {
+        $this->assertNoOrPivotFilters();
         $this->assertValidMorphFilter('target');
         $this->assertTargetAttribute($attributes);
         $rows = $this->newPivotStatementForId($id)->limit(2)->get();
