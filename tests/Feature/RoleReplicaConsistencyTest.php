@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\Schema;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
+use KirchDev\Pbac\Models\RoleAssignment;
+use KirchDev\Pbac\Models\RolePermission;
 use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\SoftDeletingTeam;
 use KirchDev\Pbac\Tests\Fixtures\User;
@@ -42,6 +44,64 @@ function withRoleReplica(Connection $replica, Closure $check): void
         $connection->setReadPdo($reader);
     }
 }
+
+it('detaches a permission grant that is only on the writer', function (bool $inverse) {
+    $role = Role::findOrCreate('editor');
+    $permission = Permission::findOrCreate('edit');
+    $replica = roleReplica();
+    $role->givePermissionTo($permission);
+
+    withRoleReplica($replica, function () use ($role, $permission, $inverse): void {
+        $removed = $inverse ? $permission->roles()->detach() : $role->permissions()->detach($permission);
+        expect($removed)->toBe(1);
+    });
+
+    expect($role->permissions()->exists())->toBeFalse();
+})->with(['permissions with an ID' => false, 'inverse roles without IDs' => true]);
+
+it('detaches a role assignment that is only on the writer', function () {
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $role = Role::findOrCreate('editor');
+    $replica = roleReplica();
+    $actor->assignRole($role, global: true);
+
+    withRoleReplica($replica, function () use ($actor, $role): void {
+        expect($actor->roles()->detach($role))->toBe(1);
+    });
+
+    expect($actor->hasRole($role, global: true))->toBeFalse();
+});
+
+it('returns zero when an observer vetoes a role assignment pivot update', function () {
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $role = Role::findOrCreate('editor');
+    $restriction = Role::findOrCreate('member');
+    $actor->assignRole($role, global: true);
+    RoleAssignment::updating(fn () => false);
+
+    $updated = $actor->roles()->updateExistingPivot($role, ['only_for_role_id' => $restriction->getKey()]);
+
+    expect($updated)->toBe(0)
+        ->and($actor->roles()->pluck('only_for_role_id')->all())->toBe([null]);
+});
+
+it('rolls back earlier grant deletions when a later pivot deletion throws', function () {
+    $role = Role::findOrCreate('editor')->givePermissionTo('edit')->givePermissionTo('publish');
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $actor->assignRole($role, global: true);
+    expect($actor->permissionNames())->toEqualCanonicalizing(['edit', 'publish']);
+
+    $deletions = 0;
+    RolePermission::deleting(function () use (&$deletions): void {
+        if (++$deletions === 2) {
+            throw new RuntimeException('Grant deletion failed.');
+        }
+    });
+
+    expect(fn () => $role->permissions()->detach())->toThrow(RuntimeException::class, 'Grant deletion failed.')
+        ->and($role->permissions()->pluck('name')->all())->toEqualCanonicalizing(['edit', 'publish'])
+        ->and($actor->permissionNames())->toEqualCanonicalizing(['edit', 'publish']);
+});
 
 it('does not create a missing permission when checking or revoking it', function (bool $revoke) {
     $role = Role::findOrCreate('editor');
