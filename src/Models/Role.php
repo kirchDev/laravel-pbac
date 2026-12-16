@@ -13,6 +13,7 @@ use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PermissionConditions;
 use KirchDev\Pbac\Relations\RolePermissionRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use KirchDev\Pbac\Support\MorphKey;
 
 /**
  * @template TPermissionModel of Permission = Permission
@@ -153,6 +154,9 @@ class Role extends Model
         $this->assertPersisted();
         PermissionConditions::assertRegistered($when);
         $identifier = $target === null ? null : ModelIdentifier::fromModel($target);
+        if ($identifier !== null) {
+            MorphKey::assertTarget($identifier->id, $this->getConnection());
+        }
         $permission = $this->resolvePermission($permission);
         $this->permissions()->attach($permission, [
             'target_type' => $identifier?->type,
@@ -165,8 +169,11 @@ class Role extends Model
 
     public function revokePermissionTo(Permission|string $permission, ?Model $target = null): static
     {
-        $permission = $this->resolvePermission($permission);
         $target = $target ? ModelIdentifier::fromModel($target) : null;
+        if ($target !== null) {
+            MorphKey::assertTarget($target->id, DB::connection());
+        }
+        $permission = $this->resolvePermission($permission);
 
         $this->assertPersisted();
 
@@ -189,10 +196,13 @@ class Role extends Model
 
     public function hasPermissionTo(Permission|string $permission, ?Model $target = null): bool
     {
-        $permission = $this->resolvePermission($permission);
         $target = $target ? ModelIdentifier::fromModel($target) : null;
 
         $this->assertPersisted();
+        if ($target !== null && ! MorphKey::fitsTarget($target->id, DB::connection())) {
+            return false;
+        }
+        $permission = $this->resolvePermission($permission);
 
         $table = config('pbac.table_names.role_has_permissions', 'role_has_permissions');
         $rolePivot = config('pbac.column_names.role_pivot_key') ?: 'role_id';
