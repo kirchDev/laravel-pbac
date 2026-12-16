@@ -145,7 +145,7 @@ it('passes the mapped model to access policies and inherited permission conditio
     $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
     $person = Team::create(['name' => 'Person']);
     $organisation = Team::create(['name' => 'Organisation']);
-    $area = projectContext(1);
+    $area = Project::create(['name' => 'Area']);
     $record = Project::create(['name' => 'Person']);
     $login->resolveActor = fn () => $person;
 
