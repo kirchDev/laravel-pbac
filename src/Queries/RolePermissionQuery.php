@@ -123,7 +123,7 @@ final class RolePermissionQuery
             $class = Relation::getMorphedModel((string) $type) ?? (string) $type;
             if (is_subclass_of($class, Model::class)) {
                 $holder = new $class;
-                $live[$type] = $holder->newQuery()->whereKey($assignments->pluck('holder_id')->all())
+                $live[$type] = $holder->newQuery()->useWritePdo()->whereKey($assignments->pluck('holder_id')->all())
                     ->pluck($holder->getKeyName())->flip()->all();
             }
         }
@@ -137,7 +137,7 @@ final class RolePermissionQuery
         $tableNames = $this->tableNames();
         $rolePivot = $this->rolePivotKey();
         $modelKey = $this->modelMorphKey();
-        $query = DB::table("{$tableNames['model_has_roles']} as model_roles")
+        $query = DB::table("{$tableNames['model_has_roles']} as model_roles")->useWritePdo()
             ->join("{$tableNames['roles']} as roles", "model_roles.{$rolePivot}", '=', 'roles.id');
 
         $this->whereAssignmentMatchesContext($query, $contexts);
