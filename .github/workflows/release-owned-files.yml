@@ -1,26 +1,37 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
-
-# Refuses pull requests into `dev` that edit what release-please writes on
-# `main` — the version, the manifest, the changelog. The file list comes from
-# this repo's own release-please config; nothing is listed here.
 name: Release-owned files
 
 on:
   pull_request:
-    # `main` as well, though the body checks only pull requests into `dev`:
-    # there the check skips and `Gate` still reports, so a ruleset requiring it
-    # on either branch never waits for a check that cannot arrive.
-    branches:
-      - main
-      - dev
-    # `labeled` and `unlabeled`: the override label is read off the event, so
-    # adding or removing it has to start a fresh run.
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    branches: [main, dev]
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-owned-files-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
-  release-owned-files:
-    name: Release-owned files
-    uses: kirchDev/workflows/.github/workflows/_release-owned-files.yml@debf50d0adad4eddb0cfa9097cb68f7d3bdfa650 # v0.23.0
+  check:
+    name: Check release-owned files
+    if: github.event.pull_request.base.ref == 'dev'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: python3 .github/scripts/check-release-owned-files.py HEAD^1 HEAD
+
+  gate:
+    name: Release-owned files / Gate
+    needs: check
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require a passing check on dev
+        env:
+          RESULT: ${{ needs.check.result }}
+        run: test "$RESULT" = success || test "$RESULT" = skipped
