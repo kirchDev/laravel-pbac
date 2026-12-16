@@ -29,6 +29,50 @@ function grantRelationModels(string $direction): array
     return $direction === 'permissions' ? [$role, $permission] : [$permission, $role];
 }
 
+it('rejects top-level OR pivot filters on relationship writes', function (string $relationship, Closure $filter, Closure $write) {
+    [$role, $permission] = grantRelationModels('permissions');
+    [$relation, $column] = match ($relationship) {
+        'role grants' => [$role->permissions(), 'target_id'],
+        'permission grants' => [$permission->roles(), 'target_id'],
+        'role assignments' => [User::create(['name' => 'Alice', 'email' => 'alice@example.test'])->roles(), 'only_for_role_id'],
+    };
+
+    $filter($relation, $column);
+
+    expect($relation->get())->toBeEmpty()
+        ->and(fn () => $write($relation))->toThrow(InvalidArgumentException::class, 'OR pivot filters');
+})->with(['role grants', 'permission grants', 'role assignments'])->with([
+    'basic attach' => [fn ($relation, $column) => $relation->wherePivot($column, '=', 1, 'OR'), fn ($relation) => $relation->attach([], touch: false)],
+    'null attach' => [fn ($relation, $column) => $relation->orWherePivotNull($column), fn ($relation) => $relation->attach([], touch: false)],
+    'OR-connected closure detach' => [
+        fn ($relation, $column) => $relation->orWherePivot(fn ($query) => $query->whereNull($column)),
+        fn ($relation) => $relation->detach(touch: false),
+    ],
+    'negated range detach' => [fn ($relation, $column) => $relation->orWherePivotNotBetween($column, [1, 2]), fn ($relation) => $relation->detachOrFail([], false)],
+    'negated set sync' => [fn ($relation, $column) => $relation->orWherePivotNotIn($column, [1]), fn ($relation) => $relation->syncWithoutDetachingOrFail([])],
+    'null toggle' => [fn ($relation, $column) => $relation->orWherePivotNotNull($column), fn ($relation) => $relation->toggleOrFail([])],
+    'set update' => [fn ($relation, $column) => $relation->orWherePivotIn($column, [1]), fn ($relation) => $relation->updateExistingPivotOrFail(1, [])],
+    'range touch' => [fn ($relation, $column) => $relation->orWherePivotBetween($column, [1, 2]), fn ($relation) => $relation->touch()],
+]);
+
+it('rejects OR pivot filters before creating a related permission', function () {
+    $role = Role::findOrCreate('editor');
+    $relation = $role->permissions()->orWherePivotNull('condition');
+
+    expect(fn () => $relation->create(['name' => 'projects.export']))->toThrow(InvalidArgumentException::class, 'OR pivot filters')
+        ->and(Permission::query()->where('name', 'projects.export')->exists())->toBeFalse();
+});
+
+it('allows an OR inside an AND-connected pivot filter when detaching a grant', function () {
+    [$role, $permission] = grantRelationModels('permissions');
+    $role->permissions()->attach($permission, ['condition' => 'owns']);
+
+    $relation = $role->permissions()->wherePivot(fn ($query) => $query->where('condition', 'other')->orWhere('condition', 'owns'));
+
+    expect($relation->detach($permission))->toBe(1)
+        ->and($role->permissions()->get())->toBeEmpty();
+});
+
 it('preserves a guarded pivot’s restrictions through relationship grant writers', function (string $direction, string $writer) {
     [$parent, $related] = grantRelationModels($direction);
     $project = Project::create(['name' => 'Workspace']);
