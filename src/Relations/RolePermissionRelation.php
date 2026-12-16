@@ -11,6 +11,7 @@ use InvalidArgumentException;
 use KirchDev\Pbac\Models\RolePermission;
 use KirchDev\Pbac\Relations\Concerns\ValidatesMorphKeys;
 use KirchDev\Pbac\Support\MorphKey;
+use RuntimeException;
 
 /**
  * @template TRelated of Model
@@ -61,8 +62,9 @@ class RolePermissionRelation extends BelongsToMany
     {
         $created = false;
         foreach ($records as $record) {
+            /** @var TGrant $grant */
             $grant = $this->newPivot($record);
-            $grant->save();
+            $this->saveGrant($grant);
             $created = $created || $grant->wasRecentlyCreated;
         }
 
@@ -245,7 +247,11 @@ class RolePermissionRelation extends BelongsToMany
     {
         /** @var TGrant $grant */
         $grant = $this->newExistingPivot((array) $row);
-        if (! $grant->fillGrantAttributes($attributes)->isDirty() || ! $grant->save() || ! $grant->wasChanged()) {
+        if (! $grant->fillGrantAttributes($attributes)->isDirty()) {
+            return 0;
+        }
+        $this->saveGrant($grant);
+        if (! $grant->wasChanged()) {
             return 0;
         }
 
@@ -254,6 +260,13 @@ class RolePermissionRelation extends BelongsToMany
         }
 
         return 1;
+    }
+
+    private function saveGrant(RolePermission $grant): void
+    {
+        if (! $grant->save()) {
+            throw new RuntimeException('Permission grant save was cancelled.');
+        }
     }
 
     /** @param array<string, mixed> $attributes */
