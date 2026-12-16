@@ -78,19 +78,18 @@ it('evaluates inherited grants and conditions per record with a bounded query co
     ]);
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team']);
-    $context = projectContext(1);
-    $other = projectContext(2);
-    $alice = projectContext(3);
+    $alice = projectContext(1);
     $alice->name = 'Member';
     $bob = clone $alice;
     $bob->name = 'Other';
+    $other = projectContext(2);
     $owned = ContextOwnedProject::findOrFail($other->getKey());
     $owned->ownerContext = $other;
     $actor->assignRole(Role::findOrCreate('member', $team), context: $team);
-    $editor = Role::findOrCreate('editor', $context)->givePermissionTo('projects.update', when: 'project-editor');
+    $editor = Role::findOrCreate('editor', $alice)->givePermissionTo('projects.update', when: 'project-editor');
     $editor->givePermissionTo('projects.update', $owned);
-    $team->assignRole($editor, context: $context);
-    Pbac::setContext($context);
+    $team->assignRole($editor, context: $alice);
+    Pbac::setContext($alice);
 
     $records = collect(['first' => $alice, 'different copy' => $bob, 'out of scope' => $owned, 10 => $alice]);
     $expected = $records->map(fn ($record) => app(Authorizer::class)->inspect($actor, 'projects.update', [$record])->allowed());
