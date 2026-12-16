@@ -40,14 +40,22 @@ final class Target
     /** @return array<string, ModelIdentifier>|null */
     public static function contextIdentifiers(?Model $record): ?array
     {
+        $contexts = self::contexts($record);
+
+        return $contexts === null ? null : ModelIdentifier::index($contexts);
+    }
+
+    /** @return list<Model>|null */
+    public static function contexts(?Model $record): ?array
+    {
         if (! $record instanceof HasPbacContext) {
             return null;
         }
 
         $contexts = $record->pbacContext();
 
-        return ModelIdentifier::index(is_array($contexts)
+        return is_array($contexts)
             ? array_values(array_filter($contexts, static fn (mixed $context): bool => $context !== null))
-            : ($contexts === null ? [] : [$contexts]));
+            : ($contexts === null ? [] : [$contexts]);
     }
 }

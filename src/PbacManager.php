@@ -86,7 +86,7 @@ final class PbacManager implements Resettable
                 throw new InvalidArgumentException('Expected models as PBAC contexts.');
             }
 
-            $key = ModelIdentifier::fromContext($model)->key();
+            $key = ModelIdentifier::fromContext($model)->key()."\0".$model->getConnection()->getName();
             $existing = $contexts[$key] ?? null;
             if ($existing !== null && $existing !== $model) {
                 $attributes = $model->getAttributes();

@@ -7,6 +7,7 @@ namespace KirchDev\Pbac\Console;
 use Illuminate\Console\Command;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
+use KirchDev\Pbac\Support\PbacConnection;
 
 final class MigrateFromSpatieCommand extends Command
 {
@@ -89,7 +90,7 @@ final class MigrateFromSpatieCommand extends Command
     {
         $name = $this->option('connection');
 
-        return is_string($name) && $name !== '' ? DB::connection($name) : DB::connection();
+        return is_string($name) && $name !== '' ? DB::connection($name) : PbacConnection::get();
     }
 
     private function buildOptions(): SpatieMigrationOptions

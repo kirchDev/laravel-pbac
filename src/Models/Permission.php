@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use KirchDev\Pbac\Authorization\PermissionResolver;
 use KirchDev\Pbac\Relations\RolePermissionRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use KirchDev\Pbac\Support\PbacConnection;
 
 /**
  * @template TRoleModel of Role = Role
@@ -16,6 +17,8 @@ use KirchDev\Pbac\Support\ModelIdentifier;
  */
 class Permission extends Model
 {
+    use UsesPbacConnection;
+
     /**
      * @var list<string>
      */
@@ -43,6 +46,8 @@ class Permission extends Model
      */
     public function roles(): BelongsToMany
     {
+        PbacConnection::assertMatches($this);
+
         /** @var class-string<TRoleModel> $roleModel */
         $roleModel = config('pbac.models.role', Role::class);
         $table = config('pbac.table_names.role_has_permissions', 'role_has_permissions');
@@ -53,6 +58,8 @@ class Permission extends Model
         $rolePermissionModel = config('pbac.models.role_permission', RolePermission::class);
 
         $role = $this->newRelatedInstance($roleModel);
+        PbacConnection::assertMatches($role);
+        PbacConnection::assertMatches(new $rolePermissionModel);
         $relation = new RolePermissionRelation(
             $role->newQuery(), ModelIdentifier::relationParent($this), $table,
             $permissionPivot, $rolePivot, $this->getKeyName(), $role->getKeyName(), __FUNCTION__,

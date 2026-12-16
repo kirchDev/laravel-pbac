@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use InvalidArgumentException;
 use KirchDev\Pbac\PbacManager;
+use KirchDev\Pbac\Support\PbacConnection;
 use KirchDev\Pbac\Traits\HasRoles;
 
 abstract class RoleCommand extends Command
@@ -43,7 +44,8 @@ abstract class RoleCommand extends Command
         }
         if (is_string($type) && is_string($id)) {
             $class = Relation::getMorphedModel($type) ?? $type;
-            if (! is_subclass_of($class, Model::class) || ! ($context = $class::query()->find($id))) {
+            $contextModel = is_subclass_of($class, Model::class) ? PbacConnection::bindImplicit(new $class) : null;
+            if ($contextModel === null || ! PbacConnection::matches($contextModel) || ! ($context = $contextModel->newQuery()->find($id))) {
                 $this->components->error("Context [{$type}:{$id}] could not be found.");
 
                 return self::FAILURE;
@@ -133,7 +135,12 @@ abstract class RoleCommand extends Command
             return null;
         }
 
-        $instance = new $class;
+        $instance = PbacConnection::bindImplicit(new $class);
+        if (! PbacConnection::matches($instance)) {
+            $this->components->error("Target model [{$class}] must use the PBAC connection.");
+
+            return null;
+        }
 
         $column = $this->option('column');
         $column = is_string($column) && $column !== '' ? $column : $instance->getKeyName();

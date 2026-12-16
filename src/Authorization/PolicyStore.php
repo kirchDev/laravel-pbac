@@ -8,13 +8,13 @@ use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use KirchDev\Pbac\Contracts\AccessPolicy;
 use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Support\DatabaseTransactions;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use KirchDev\Pbac\Support\PbacConnection;
 use stdClass;
 use WeakMap;
 
@@ -57,10 +57,12 @@ final class PolicyStore implements Resettable
             throw new InvalidArgumentException('Choose users, guests or all for the policy audience.');
         }
 
+        PbacConnection::assertModelArguments($context);
+        PbacConnection::assertStorageMatches();
         $scope = $context === null ? null : ModelIdentifier::fromModel($context);
         $attributes = ['name' => $name, 'applies_to' => $appliesTo, 'all_permissions' => $allPermissions, 'context_type' => $scope?->type, 'context_id' => $scope?->id];
 
-        $id = DB::transaction(function () use ($id, $attributes, $permissions) {
+        $id = PbacConnection::get()->transaction(function () use ($id, $attributes, $permissions) {
             if ($id === null) {
                 $id = match (config('pbac.keys.primary_key_type', 'id')) {
                     'uuid' => (string) Str::uuid7(),
@@ -79,7 +81,7 @@ final class PolicyStore implements Resettable
                 $entry->update($attributes);
             }
 
-            $links = DB::table(config('pbac.table_names.policy_has_permissions', 'policy_has_permissions'));
+            $links = PbacConnection::get()->table(config('pbac.table_names.policy_has_permissions', 'policy_has_permissions'));
             $policyKey = self::policyPivotKey();
             $links->where($policyKey, $id)->delete();
 
@@ -114,7 +116,7 @@ final class PolicyStore implements Resettable
      */
     public function enabledEntries(): array
     {
-        $connection = DB::connection();
+        $connection = PbacConnection::get();
         $cacheable = ! DatabaseTransactions::active();
         if ($cacheable && isset($this->enabled[$connection])) {
             return $this->enabled[$connection];
@@ -164,12 +166,12 @@ final class PolicyStore implements Resettable
     public function delete(int|string $id): void
     {
         $this->validateId($id);
-        DB::transaction(function () use ($id): void {
+        PbacConnection::get()->transaction(function () use ($id): void {
             if ($this->query()->where('id', $id)->delete() === 0) {
                 throw new InvalidArgumentException("Unknown policy entry [{$id}].");
             }
             // SQLite connections can have foreign key enforcement disabled.
-            DB::table(config('pbac.table_names.policy_has_permissions', 'policy_has_permissions'))
+            PbacConnection::get()->table(config('pbac.table_names.policy_has_permissions', 'policy_has_permissions'))
                 ->where(self::policyPivotKey(), $id)->delete();
         });
         $this->reset();
@@ -190,6 +192,6 @@ final class PolicyStore implements Resettable
 
     private function query(): Builder
     {
-        return DB::table(config('pbac.table_names.policies', 'policies'));
+        return PbacConnection::get()->table(config('pbac.table_names.policies', 'policies'));
     }
 }

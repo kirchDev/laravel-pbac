@@ -9,6 +9,9 @@ use KirchDev\Pbac\Models\RolePermission;
 
 return [
 
+    // The named Laravel database connection for all PBAC tables. Null uses the default.
+    'connection' => null,
+
     /*
     |--------------------------------------------------------------------------
     | Authorization Models

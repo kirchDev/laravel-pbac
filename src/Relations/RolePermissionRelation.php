@@ -10,6 +10,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use KirchDev\Pbac\Models\RolePermission;
+use KirchDev\Pbac\Support\PbacConnection;
 
 /**
  * @template TRelated of Model
@@ -41,6 +42,8 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     public function attach($ids, array $attributes = [], $touch = true): void
     {
+        PbacConnection::assertModelArguments($ids);
+
         $this->parent->getConnection()->transaction(fn () => $this->attachGrants($ids, $attributes, $touch));
     }
 
@@ -68,6 +71,7 @@ class RolePermissionRelation extends BelongsToMany
     public function sync($ids, $detaching = true): array
     {
         $this->assertUnfiltered();
+        PbacConnection::assertModelArguments($ids);
 
         return $this->parent->getConnection()->transaction(fn () => parent::sync($ids, $detaching));
     }
@@ -76,8 +80,24 @@ class RolePermissionRelation extends BelongsToMany
     public function toggle($ids, $touch = true): array
     {
         $this->assertUnfiltered();
+        PbacConnection::assertModelArguments($ids);
 
         return $this->parent->getConnection()->transaction(fn () => parent::toggle($ids, $touch));
+    }
+
+    /** @return array<array-key, mixed> */
+    protected function parseIds($value)
+    {
+        PbacConnection::assertModelArguments($value);
+
+        return parent::parseIds($value);
+    }
+
+    protected function parseId($value)
+    {
+        PbacConnection::assertModelArguments($value);
+
+        return parent::parseId($value);
     }
 
     /** @param array<array-key, mixed> $values */

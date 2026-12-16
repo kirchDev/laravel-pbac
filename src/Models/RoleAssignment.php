@@ -9,6 +9,8 @@ use KirchDev\Pbac\Authorization\DecisionCache;
 
 class RoleAssignment extends MorphPivot
 {
+    use UsesPbacConnection;
+
     protected static function booted(): void
     {
         $invalidate = static function (): void {

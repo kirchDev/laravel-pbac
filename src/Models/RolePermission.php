@@ -12,6 +12,8 @@ use KirchDev\Pbac\Authorization\PermissionConditions;
 
 class RolePermission extends Pivot
 {
+    use UsesPbacConnection;
+
     /** @param array<string, mixed> $attributes */
     public function fillGrantAttributes(array $attributes): static
     {

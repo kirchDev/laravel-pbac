@@ -4,16 +4,18 @@ declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
+use KirchDev\Pbac\Migrations\UsesPbacConnection;
 
 return new class extends Migration
 {
+    use UsesPbacConnection;
+
     public function up(): void
     {
         $tableNames = config('pbac.table_names');
         $primaryKeyType = config('pbac.keys.primary_key_type', 'id');
 
-        Schema::create($tableNames['permissions'], function (Blueprint $table) use ($primaryKeyType) {
+        $this->schema()->create($tableNames['permissions'], function (Blueprint $table) use ($primaryKeyType) {
             $this->addPrimaryKey($table, 'id', $primaryKeyType);
             $table->string('name');
             $table->timestamps();
@@ -24,7 +26,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists(config('pbac.table_names.permissions', 'permissions'));
+        $this->schema()->dropIfExists(config('pbac.table_names.permissions', 'permissions'));
     }
 
     private function addPrimaryKey(Blueprint $table, string $column, string $type): void

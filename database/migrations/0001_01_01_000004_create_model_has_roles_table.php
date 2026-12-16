@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
+use KirchDev\Pbac\Migrations\UsesPbacConnection;
 
 return new class extends Migration
 {
+    use UsesPbacConnection;
+
     public function up(): void
     {
         $tableNames = config('pbac.table_names');
@@ -16,7 +18,7 @@ return new class extends Migration
         $primaryKeyType = config('pbac.keys.primary_key_type', 'id');
         $modelMorphKeyType = config('pbac.keys.model_morph_key_type', 'id');
 
-        Schema::create($tableNames['model_has_roles'], function (Blueprint $table) use ($modelMorphKey, $modelMorphKeyType, $primaryKeyType, $rolePivot, $tableNames) {
+        $this->schema()->create($tableNames['model_has_roles'], function (Blueprint $table) use ($modelMorphKey, $modelMorphKeyType, $primaryKeyType, $rolePivot, $tableNames) {
             $this->addKeyColumn($table, $rolePivot, $primaryKeyType);
             $table->string('model_type');
             $this->addKeyColumn($table, $modelMorphKey, $modelMorphKeyType);
@@ -38,7 +40,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists(config('pbac.table_names.model_has_roles', 'model_has_roles'));
+        $this->schema()->dropIfExists(config('pbac.table_names.model_has_roles', 'model_has_roles'));
     }
 
     private function addKeyColumn(Blueprint $table, string $column, string $type, bool $nullable = false): void

@@ -7,12 +7,12 @@ namespace KirchDev\Pbac\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
-use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PermissionConditions;
 use KirchDev\Pbac\Relations\RolePermissionRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use KirchDev\Pbac\Support\PbacConnection;
 
 /**
  * @template TPermissionModel of Permission = Permission
@@ -20,6 +20,8 @@ use KirchDev\Pbac\Support\ModelIdentifier;
  */
 class Role extends Model
 {
+    use UsesPbacConnection;
+
     /**
      * @var list<string>
      */
@@ -75,6 +77,8 @@ class Role extends Model
      */
     public function permissions(): BelongsToMany
     {
+        PbacConnection::assertMatches($this);
+
         /** @var class-string<TPermissionModel> $permissionModel */
         $permissionModel = config('pbac.models.permission', Permission::class);
         $table = config('pbac.table_names.role_has_permissions', 'role_has_permissions');
@@ -85,6 +89,8 @@ class Role extends Model
         $rolePermissionModel = config('pbac.models.role_permission', RolePermission::class);
 
         $permission = $this->newRelatedInstance($permissionModel);
+        PbacConnection::assertMatches($permission);
+        PbacConnection::assertMatches(new $rolePermissionModel);
         $relation = new RolePermissionRelation(
             $permission->newQuery(), ModelIdentifier::relationParent($this), $table,
             $rolePivot, $permissionPivot, $this->getKeyName(), $permission->getKeyName(), __FUNCTION__,
@@ -111,6 +117,7 @@ class Role extends Model
         if (is_string($context) || ($context !== null && ! $context->exists)) {
             throw new InvalidArgumentException('Pass a persisted context model when resolving a scoped role.');
         }
+        PbacConnection::assertModelArguments($context);
         $identity = $context === null ? null : ModelIdentifier::fromModel($context);
 
         return ['context_type' => $identity?->type, 'context_id' => $identity === null ? null : (string) $identity->id];
@@ -143,10 +150,12 @@ class Role extends Model
     public function givePermissionTo(Permission|string $permission, ?Model $target = null, ?string $when = null): static
     {
         $this->assertPersisted();
+        PbacConnection::assertModelArguments([$permission, $target]);
         PermissionConditions::assertRegistered($when);
         $identifier = $target === null ? null : ModelIdentifier::fromModel($target);
+        $relation = $this->permissions();
         $permission = $this->resolvePermission($permission);
-        $this->permissions()->attach($permission, [
+        $relation->attach($permission, [
             'target_type' => $identifier?->type,
             config('pbac.column_names.target_morph_key', 'target_id') => $identifier?->id,
             'condition' => $when,
@@ -157,17 +166,19 @@ class Role extends Model
 
     public function revokePermissionTo(Permission|string $permission, ?Model $target = null): static
     {
+        PbacConnection::assertModelArguments([$this, $permission, $target]);
+        PbacConnection::assertStorageMatches();
+        $this->assertPersisted();
+
         $permission = $this->resolvePermission($permission);
         $target = $target ? ModelIdentifier::fromModel($target) : null;
-
-        $this->assertPersisted();
 
         $table = config('pbac.table_names.role_has_permissions', 'role_has_permissions');
         $rolePivot = config('pbac.column_names.role_pivot_key') ?: 'role_id';
         $permissionPivot = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
         $targetMorphKey = config('pbac.column_names.target_morph_key', 'target_id');
 
-        DB::table($table)
+        PbacConnection::get()->table($table)
             ->where($rolePivot, $this->getKeyForSaveQuery())
             ->where($permissionPivot, ModelIdentifier::persistedKey($permission))
             ->where('target_type', $target?->type)
@@ -181,6 +192,11 @@ class Role extends Model
 
     public function hasPermissionTo(Permission|string $permission, ?Model $target = null): bool
     {
+        if (! PbacConnection::matchesAll(array_filter([$this, $permission instanceof Model ? $permission : null, $target]))
+            || ! PbacConnection::storageMatches()) {
+            return false;
+        }
+
         $permission = $this->resolvePermission($permission);
         $target = $target ? ModelIdentifier::fromModel($target) : null;
 
@@ -191,7 +207,7 @@ class Role extends Model
         $permissionPivot = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
         $targetMorphKey = config('pbac.column_names.target_morph_key', 'target_id');
 
-        return DB::table($table)
+        return PbacConnection::get()->table($table)
             ->where($rolePivot, $this->getKeyForSaveQuery())
             ->where($permissionPivot, ModelIdentifier::persistedKey($permission))
             ->where('target_type', $target?->type)
