@@ -7,6 +7,7 @@ namespace KirchDev\Pbac\Traits;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PolicyStore;
@@ -33,16 +34,26 @@ trait HasRoles
             $type = $model->getMorphClass();
             $id = $model->getKeyForSaveQuery();
             $modelKey = config('pbac.column_names.model_morph_key', 'model_id');
+            $targetKey = config('pbac.column_names.target_morph_key', 'target_id');
             $rolePivot = config('pbac.column_names.role_pivot_key') ?: 'role_id';
             $connection = $model->getConnection();
+            $driver = $connection->getDriverName();
             $roles = $connection->table(config('pbac.table_names.roles', 'roles'))
                 ->where('context_type', $type)->where('context_id', (string) $id)
                 ->select('id');
-            $connection->transaction(function () use ($connection, $roles, $type, $id, $modelKey, $rolePivot): void {
-                $connection->table(config('pbac.table_names.model_has_roles', 'model_has_roles'))
-                    ->where(['model_type' => $type, $modelKey => $id])->orWhereIn($rolePivot, $roles)
-                    ->delete();
+            $connection->transaction(function () use ($connection, $roles, $type, $id, $modelKey, $targetKey, $rolePivot, $driver): void {
+                $assignments = $connection->table(config('pbac.table_names.model_has_roles', 'model_has_roles'))
+                    ->whereIn($rolePivot, $roles);
+                if (self::canMatchMorphKey((string) $id, config('pbac.keys.model_morph_key_type', 'id'), $driver)) {
+                    $assignments->orWhere(fn ($query) => $query->where(['model_type' => $type, $modelKey => (string) $id]));
+                }
+                $assignments->delete();
                 $roles->delete();
+                if (self::canMatchMorphKey((string) $id, config('pbac.keys.target_morph_key_type', 'id'), $driver)) {
+                    $connection->table(config('pbac.table_names.role_has_permissions', 'role_has_permissions'))
+                        ->where(['target_type' => $type, $targetKey => (string) $id])
+                        ->delete();
+                }
             });
             $connection->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))
                 ->where('holder', self::assignmentLockKey($type, $id))->delete();
@@ -53,6 +64,20 @@ trait HasRoles
             }
             app(DecisionCache::class)->reset();
         });
+    }
+
+    private static function canMatchMorphKey(string $id, string $keyType, string $driver): bool
+    {
+        // A model can be a holder, context or target even when its key cannot fit every pivot.
+        return match (true) {
+            $driver === 'pgsql' && $keyType === 'uuid' => Str::isUuid($id),
+            $driver === 'pgsql' && $keyType === 'id' => filter_var(
+                preg_replace('/^([+-]?)0+(?=[0-9])/', '${1}', $id),
+                FILTER_VALIDATE_INT,
+            ) !== false,
+            $driver !== 'sqlite' && $keyType === 'id' => preg_match('/\A[+-]?[0-9]+\z/', $id) === 1,
+            default => true,
+        };
     }
 
     /**

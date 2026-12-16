@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KirchDev\Pbac\Authorization;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use KirchDev\Pbac\Contracts\Authorizer;
 use KirchDev\Pbac\Decision\Decision;
@@ -29,6 +30,28 @@ final class PbacAuthorizer implements Authorizer
     public function inspect(mixed $actor, string $ability, array $arguments = []): ?Decision
     {
         $record = Target::modelFromArguments($arguments);
+
+        return $this->inspectRecord($actor, $ability, $arguments, $record);
+    }
+
+    /**
+     * @internal
+     *
+     * @template TKey of array-key
+     *
+     * @param  Collection<TKey, Model>  $targets
+     * @return Collection<TKey, Decision|null>
+     */
+    public function inspectMany(mixed $actor, string $ability, Collection $targets): Collection
+    {
+        $batch = new BatchReads($actor, $ability, $this->permissions, $this->policies, $this->rolePermissionQuery);
+
+        return $targets->map(fn (Model $target): ?Decision => $this->inspectRecord($actor, $ability, [$target], $target, $batch));
+    }
+
+    /** @param array<int|string, mixed> $arguments */
+    private function inspectRecord(mixed $actor, string $ability, array $arguments, ?Model $record, ?BatchReads $batch = null): ?Decision
+    {
         $target = $record === null ? null : ModelIdentifier::fromModel($record);
         $contexts = $this->manager->currentContexts();
         try {
@@ -40,12 +63,17 @@ final class PbacAuthorizer implements Authorizer
         try {
             $recordContexts = Target::contextIdentifiers($record);
         } catch (Throwable $failure) {
-            return $this->publishDecision($actor, $ability, $this->contextResolutionFailure($actor, $ability, $failure));
+            return $this->publishDecision($actor, $ability, $this->contextResolutionFailure($actor, $ability, $failure, $batch));
         }
 
         $effectiveContexts = $recordContexts === null ? $activeIds : array_intersect_key($activeIds, $recordContexts);
         try {
-            $policy = $this->policies->inspect($actor, $ability, $arguments, $contexts, $target, $record, $activeIds, $recordContexts);
+            if ($batch === null) {
+                $policy = $this->policies->inspect($actor, $ability, $arguments, $contexts, $target, $record, $activeIds, $recordContexts);
+            } else {
+                [$entries, $hasPermission] = $batch->policies();
+                $policy = $this->policies->evaluate($entries, $hasPermission, $actor, $ability, $arguments, $contexts, $target, $record, $activeIds, $recordContexts);
+            }
         } catch (Throwable) {
             $policy = $this->policyLoadFailure();
         }
@@ -55,7 +83,7 @@ final class PbacAuthorizer implements Authorizer
 
         $cacheKey = $this->cacheKey($actor, $ability, $target, $effectiveContexts);
 
-        $cacheable = ! DatabaseTransactions::active();
+        $cacheable = $batch === null && ! DatabaseTransactions::active();
         if ($cacheable && $this->cache->has($cacheKey)) {
             $decision = $this->cache->get($cacheKey);
             $this->remember($decision);
@@ -63,7 +91,7 @@ final class PbacAuthorizer implements Authorizer
             return $decision;
         }
 
-        $decision = $this->inspectFresh($actor, $ability, $record, $effectiveContexts, $cacheable);
+        $decision = $this->inspectFresh($actor, $ability, $record, $target, $effectiveContexts, $activeIds, $cacheable, $batch);
         if ($cacheable) {
             $this->cache->put($cacheKey, $decision);
         }
@@ -79,8 +107,11 @@ final class PbacAuthorizer implements Authorizer
         return $decision;
     }
 
-    /** @param array<string, ModelIdentifier> $contexts */
-    private function inspectFresh(mixed $actor, string $ability, ?Model $record, array $contexts, bool &$cacheable): ?Decision
+    /**
+     * @param  array<string, ModelIdentifier>  $contexts
+     * @param  array<string, ModelIdentifier>  $activeIds
+     */
+    private function inspectFresh(mixed $actor, string $ability, ?Model $record, ?ModelIdentifier $target, array $contexts, array $activeIds, bool &$cacheable, ?BatchReads $batch): ?Decision
     {
         $trace = new DecisionTrace;
 
@@ -89,7 +120,7 @@ final class PbacAuthorizer implements Authorizer
             return $invalidActor;
         }
 
-        $permission = $this->permission($ability);
+        $permission = $this->permission($ability, $batch);
 
         if ($permission === null) {
             $trace->add('permission_not_managed', ['ability' => $ability]);
@@ -99,7 +130,9 @@ final class PbacAuthorizer implements Authorizer
                 : Decision::deny('pbac.permission_not_found', $trace);
         }
 
-        $rolePermissionAllowed = $actor instanceof Model && $this->rolePermissionQuery->actorHasPermission($actor, $permission, $record, trace: $trace, cacheable: $cacheable, effectiveContexts: $contexts);
+        $rolePermissionAllowed = $actor instanceof Model && ($batch !== null && $target !== null
+            ? $this->rolePermissionQuery->grantsAllow($batch->grants($actor, $permission, $target, $activeIds), $actor, $permission, $record, $trace, $contexts)
+            : $this->rolePermissionQuery->actorHasPermission($actor, $permission, $record, trace: $trace, cacheable: $cacheable, effectiveContexts: $contexts));
         $trace->add('role_permission_query', [
             'allowed' => $rolePermissionAllowed,
             'targeted' => $record !== null,
@@ -112,9 +145,9 @@ final class PbacAuthorizer implements Authorizer
         return Decision::deny('pbac.no_matching_role_permission', $trace->add('no_matching_role_permission'));
     }
 
-    private function permission(string $ability): ?Model
+    private function permission(string $ability, ?BatchReads $batch): ?Model
     {
-        return $this->permissions->resolve($ability);
+        return $batch === null ? $this->permissions->resolve($ability) : $batch->permission();
     }
 
     private function policyLoadFailure(): Decision
@@ -122,12 +155,20 @@ final class PbacAuthorizer implements Authorizer
         return Decision::deny('pbac.policy_denied', (new DecisionTrace)->add('policy_load_failed'));
     }
 
-    private function contextResolutionFailure(mixed $actor, string $ability, Throwable $failure): ?Decision
+    private function contextResolutionFailure(mixed $actor, string $ability, Throwable $failure, ?BatchReads $batch): ?Decision
     {
         rescue(fn () => report($failure), report: false);
 
         $unmanaged = config('pbac.gate.manage_existing_permissions_only', true)
-            && rescue(fn () => $this->permission($ability) === null && ! $this->policies->hasAllPermissionsPolicyFor($actor), false, report: false);
+            && rescue(function () use ($actor, $ability, $batch): bool {
+                if ($this->permission($ability, $batch) !== null) {
+                    return false;
+                }
+
+                $entries = $batch === null ? null : $batch->policies()[0];
+
+                return ! $this->policies->hasAllPermissionsPolicyFor($actor, $entries);
+            }, false, report: false);
 
         $trace = new DecisionTrace;
 

@@ -6,13 +6,19 @@ namespace KirchDev\Pbac;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
+use KirchDev\Pbac\Authorization\PbacAuthorizer;
+use KirchDev\Pbac\Authorization\PermissionCandidates;
+use KirchDev\Pbac\Authorization\PermissionDiscovery;
 use KirchDev\Pbac\Authorization\PermissionResolver;
 use KirchDev\Pbac\Authorization\PolicyStore;
+use KirchDev\Pbac\Contracts\Authorizer;
 use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
+use KirchDev\Pbac\Queries\RolePermissionQuery;
 use KirchDev\Pbac\Support\ModelIdentifier;
 
 final class PbacManager implements Resettable
@@ -32,6 +38,37 @@ final class PbacManager implements Resettable
     public function policies(): PolicyStore
     {
         return app(PolicyStore::class);
+    }
+
+    /**
+     * @template TKey of array-key
+     *
+     * @param  Collection<TKey, Model>  $targets
+     * @return Collection<TKey, Decision|null>
+     */
+    public function inspectMany(mixed $actor, string $ability, Collection $targets): Collection
+    {
+        if ($targets->isEmpty()) {
+            return new Collection;
+        }
+
+        $authorizer = app(Authorizer::class);
+        if ($authorizer instanceof PbacAuthorizer) {
+            return $authorizer->inspectMany($actor, $ability, $targets);
+        }
+
+        return $targets->map(static fn (Model $target): ?Decision => $authorizer->inspect($actor, $ability, [$target]));
+    }
+
+    public function permissionCandidates(?Model $actor, string $ability, string $contextType): PermissionCandidates
+    {
+        return app(PermissionDiscovery::class)->candidates($actor, $ability, $contextType);
+    }
+
+    /** @return list<ModelIdentifier> */
+    public function roleContexts(Model $actor, string $contextType): array
+    {
+        return app(RolePermissionQuery::class)->roleContexts($actor, $contextType);
     }
 
     /** @return list<Model> */

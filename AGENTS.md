@@ -9,6 +9,7 @@ A Composer **library**, not an app: policy-based access control for Laravel 13 o
 - `pnpm generate` in `apps/www` builds the website from `docs/` and fails on a broken link. It has its own lockfile ([how](docs/6.contributing/2.website.md)).
 - The gate is `verify` in `.tituskirch-skills.json`.
 - Conventional Commits, enforced by commitlint. Never `--no-verify` unless asked. release-please cuts releases on `main`.
+- `dev` accepts signed commits only. Never turn signing off (`--no-gpg-sign`, `-c commit.gpgsign=false`); if signing fails, stop and report it.
 
 ## Comparison pages
 

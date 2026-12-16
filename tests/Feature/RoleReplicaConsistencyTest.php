@@ -56,8 +56,9 @@ it('uses the writer for scoped role assignments across request boundaries', func
 
     withRoleReplica($replica, function () use ($project, $actor, $role, $assign): void {
         Pbac::reset();
-        Pbac::inContext($project, function () use ($actor, $role, $assign): void {
+        Pbac::inContext($project, function () use ($actor, $project, $role, $assign): void {
             expect($actor->can('edit'))->toBe($assign)
+                ->and(Pbac::inspectMany($actor, 'edit', collect([$project]))->first()->allowed())->toBe($assign)
                 ->and($actor->hasRole($role))->toBe($assign)
                 ->and($actor->permissionNames())->toBe($assign ? ['edit'] : []);
         });
@@ -89,11 +90,13 @@ it('drops inherited access when the writer no longer finds the holder', function
     $replica->table('teams')->insert(['id' => $team->getKey(), 'deleted_at' => null]);
 
     withRoleReplica($replica, function () use ($project, $actor, $role, $team): void {
-        Pbac::inContext($project, function () use ($actor, $role, $team): void {
-            expect($actor->can('edit'))->toBeTrue();
+        Pbac::inContext($project, function () use ($actor, $project, $role, $team): void {
+            expect($actor->can('edit'))->toBeTrue()
+                ->and(Pbac::inspectMany($actor, 'edit', collect([$project]))->first()->allowed())->toBeTrue();
 
             SoftDeletingTeam::query()->whereKey($team->getKey())->delete();
             expect($actor->can('edit'))->toBeFalse()
+                ->and(Pbac::inspectMany($actor, 'edit', collect([$project]))->first()->allowed())->toBeFalse()
                 ->and($actor->hasRole($role))->toBeFalse()
                 ->and($actor->permissionNames())->toBe([]);
 
