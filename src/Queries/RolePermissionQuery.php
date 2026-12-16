@@ -217,16 +217,48 @@ final class RolePermissionQuery
             $this->whereAssignmentMatchesContext($query, $contexts);
         }
 
-        return $query->where(function (QueryBuilder $holders) use ($actor, $contexts, $modelKey): void {
+        $inheritableTypes = $contexts === [] ? [] : $this->inheritableHolderTypes();
+
+        return $query->where(function (QueryBuilder $holders) use ($actor, $modelKey, $inheritableTypes): void {
             $holders->where(function (QueryBuilder $direct) use ($actor, $modelKey): void {
                 $direct->where('model_roles.model_type', $actor->getMorphClass())
                     ->where("model_roles.{$modelKey}", ModelIdentifier::persistedKey($actor));
             });
 
-            if ($contexts !== []) {
-                $holders->orWhereExists($this->directMembershipsInHolder($actor));
+            if ($inheritableTypes !== []) {
+                $holders->orWhere(function (QueryBuilder $inherited) use ($actor, $inheritableTypes): void {
+                    $inherited->whereIn('model_roles.model_type', $inheritableTypes)
+                        ->whereExists($this->directMembershipsInHolder($actor));
+                });
             }
         });
+    }
+
+    /** @return list<string> */
+    private function inheritableHolderTypes(): array
+    {
+        $holders = config('pbac.inheritance.holders');
+        if (! is_array($holders) || ! array_is_list($holders)) {
+            return [];
+        }
+
+        $types = [];
+        foreach ($holders as $holder) {
+            if (! is_string($holder) || $holder === '') {
+                return [];
+            }
+
+            try {
+                $class = Relation::getMorphedModel($holder) ?? $holder;
+                if (is_subclass_of($class, Model::class)) {
+                    $types[] = (new $class)->getMorphClass();
+                }
+            } catch (Throwable) {
+                // An unresolvable entry cannot opt a holder into inheritance.
+            }
+        }
+
+        return array_values(array_unique($types));
     }
 
     private function directMembershipsInHolder(Model $actor): QueryBuilder

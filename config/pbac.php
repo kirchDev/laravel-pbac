@@ -38,6 +38,11 @@ return [
     // Short names for application classes implementing AccessPolicy.
     'policies' => [],
 
+    'inheritance' => [
+        // Model classes or morph aliases allowed to pass scoped roles to their members.
+        'holders' => [],
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Table Names

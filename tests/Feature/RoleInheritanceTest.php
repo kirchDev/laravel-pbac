@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -14,7 +15,40 @@ use KirchDev\Pbac\Tests\Fixtures\SoftDeletingTeam;
 use KirchDev\Pbac\Tests\Fixtures\Team;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
+it('requires teams to opt in before members inherit a role', function (mixed $holders) {
+    if ($holders !== []) {
+        config(['pbac.inheritance.holders' => $holders]);
+    }
+
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $team = Team::create(['name' => 'Team']);
+    $project = projectContext(1);
+    $member = Role::findOrCreate('member', $team);
+    $actor->assignRole($member, context: $team);
+    $viewer = Role::findOrCreate('viewer', $project)->givePermissionTo('projects.read');
+    $team->assignRole($viewer, context: $project, onlyForRole: $member);
+    $directRole = Role::findOrCreate('commenter', $project)->givePermissionTo('projects.comment');
+    $actor->assignRole($directRole, context: $project);
+
+    Pbac::inContext($project, function () use ($actor, $project, $viewer): void {
+        expect($actor->can('projects.read'))->toBeFalse()
+            ->and($actor->can('projects.comment'))->toBeTrue()
+            ->and($actor->hasRole($viewer))->toBeFalse()
+            ->and($actor->permissionNames())->toBe(['projects.comment'])
+            ->and(Pbac::permissionCandidates($actor, 'projects.read', $project->getMorphClass())->contexts)->toBe([])
+            ->and(Pbac::inspectMany($actor, 'projects.read', collect([$project]))->first()->denied())->toBeTrue();
+    });
+})->with([
+    'package default' => [[]],
+    'missing value' => [null],
+    'scalar' => [Team::class],
+    'associative array' => [['team' => Team::class]],
+    'malformed entry' => [[Team::class, false]],
+    'unknown alias and other model' => [['unknown-holder', Project::class]],
+]);
+
 it('grants team members the roles held by their team in the active project', function () {
+    config(['pbac.inheritance.holders' => [Team::class]]);
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team A']);
     $project = projectContext(1);
@@ -33,7 +67,29 @@ it('grants team members the roles held by their team in the active project', fun
     expect($actor->can('projects.read'))->toBeFalse();
 });
 
+it('accepts a model class or its registered morph alias for existing assignments', function (string $holder) {
+    $originalMap = Relation::morphMap();
+    Relation::morphMap(['pbac-test-team' => Team::class]);
+
+    try {
+        $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+        $team = Team::create(['name' => 'Team']);
+        $project = projectContext(1);
+        $member = Role::findOrCreate('member', $team);
+        $actor->assignRole($member, context: $team);
+        $team->assignRole(Role::findOrCreate('viewer', $project)->givePermissionTo('projects.read'), context: $project, onlyForRole: $member);
+
+        config(['pbac.inheritance.holders' => ['unknown-holder', $holder]]);
+
+        expect(Pbac::inContext($project, fn () => $actor->can('projects.read')))->toBeTrue()
+            ->and(array_column(Pbac::roleContexts($actor, $project->getMorphClass()), 'id'))->toBe([(string) $project->getKey()]);
+    } finally {
+        Relation::morphMap($originalMap, merge: false);
+    }
+})->with([Team::class, 'pbac-test-team']);
+
 it('keeps independent restrictions and clears cached access when either assignment disappears', function () {
+    config(['pbac.inheritance.holders' => [Team::class]]);
     Schema::enableForeignKeyConstraints();
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team A']);
@@ -71,6 +127,7 @@ it('keeps independent restrictions and clears cached access when either assignme
 });
 
 it('syncs the whole context including restricted assignments and leaves other contexts alone', function () {
+    config(['pbac.inheritance.holders' => [Team::class]]);
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team A']);
     $first = projectContext(1);
@@ -99,6 +156,7 @@ it('syncs the whole context including restricted assignments and leaves other co
 });
 
 it('records the granting role and its holder in a team member’s decision trace', function () {
+    config(['pbac.inheritance.holders' => [Team::class]]);
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team A']);
     $project = projectContext(1);
@@ -120,6 +178,7 @@ it('records the granting role and its holder in a team member’s decision trace
 });
 
 it('stops at direct team membership in cycles and never inherits global roles', function () {
+    config(['pbac.inheritance.holders' => [Team::class]]);
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'A']);
     $parent = Team::create(['name' => 'B']);
@@ -139,6 +198,7 @@ it('stops at direct team membership in cycles and never inherits global roles', 
 });
 
 it('invalidates a cached grant when its assignment is detached through the relation', function () {
+    config(['pbac.inheritance.holders' => [Team::class]]);
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team A']);
     $project = projectContext(1);
@@ -166,6 +226,7 @@ it('retains the compact context key across a migration round trip', function () 
 });
 
 it('revokes inherited access immediately when a team is deleted', function (bool $bulk) {
+    config(['pbac.inheritance.holders' => [Team::class]]);
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team A']);
     $project = Project::create(['name' => 'Project']);
@@ -217,6 +278,7 @@ it('removes assignments of the deleted context roles with foreign keys disabled'
 });
 
 it('honours soft deletion and restoration before a team is permanently removed', function () {
+    config(['pbac.inheritance.holders' => [SoftDeletingTeam::class]]);
     Schema::table('teams', fn (Blueprint $table) => $table->softDeletes());
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = SoftDeletingTeam::create(['name' => 'Team A']);
@@ -236,6 +298,7 @@ it('honours soft deletion and restoration before a team is permanently removed',
 });
 
 it('uses the persisted holder and membership identities when a model has an unsaved key change', function () {
+    config(['pbac.inheritance.holders' => [Team::class]]);
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $first = Team::create(['name' => 'First']);
     $second = Team::create(['name' => 'Second']);
