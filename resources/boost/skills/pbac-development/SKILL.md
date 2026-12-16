@@ -89,6 +89,8 @@ $user->assignRole('support', global: true);
 - `Pbac::setContext()` and `Pbac::inContext()` accept one model, a list of models or `null`. `Pbac::currentContexts()` returns a deduplicated list. `inContext()` clears the decision cache on entry and exit and restores the previous list when the callback completes or throws.
 - With multiple active contexts, pass an explicit `context:` to assign, remove, sync or check a role with `hasRole()`. Use `global: true` to select global roles.
 - A record implementing `KirchDev\Pbac\Contracts\HasPbacContext` can return one persisted model, a list of persisted models and optional `null` entries, or `null` from `pbacContext()`. Scoped role grants and policy allowances must match both an active context and one of the record's contexts. PBAC skips `null` entries and leaves global grants available when the record has no owners.
+- Return all applicable persisted owners in one flat list. PBAC reads the record's `pbacContext()` once per check and does not follow owners' contexts. Include `$this` and make it active when roles bound to the record should count.
+- Eager-load all owner relations before authorization, especially for lists.
 - A scoped policy denial can apply when its context is active, when the record names the context or when the record is the context itself. Conditions and policies receive the full active context list as `array $contexts`.
 
 ## Debugging a decision
