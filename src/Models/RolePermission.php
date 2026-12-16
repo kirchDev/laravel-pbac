@@ -9,6 +9,7 @@ use Illuminate\Support\Arr;
 use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PermissionConditions;
+use KirchDev\Pbac\Support\MorphKey;
 
 class RolePermission extends Pivot
 {
@@ -16,6 +17,7 @@ class RolePermission extends Pivot
     public function fillGrantAttributes(array $attributes): static
     {
         $fixed = $this->fixedColumns();
+        $this->assertTargetKey($attributes[config('pbac.column_names.target_morph_key', 'target_id')] ?? null);
 
         return $this->fill(Arr::except($attributes, $fixed))->forceFill(Arr::only($attributes, $fixed));
     }
@@ -64,6 +66,7 @@ class RolePermission extends Pivot
 
     public function delete(): int
     {
+        $this->assertTargetKey($this->getRawOriginal(config('pbac.column_names.target_morph_key', 'target_id')));
         $deleted = parent::delete();
         if ($deleted) {
             app(DecisionCache::class)->reset();
@@ -74,7 +77,11 @@ class RolePermission extends Pivot
 
     public function save(array $options = []): bool
     {
+        $key = config('pbac.column_names.target_morph_key', 'target_id');
+        $this->assertTargetKey($this->getAttributes()[$key] ?? null);
         if ($this->exists) {
+            $this->assertTargetKey($this->getRawOriginal($key));
+
             return parent::save($options);
         }
 
@@ -112,6 +119,13 @@ class RolePermission extends Pivot
 
             return $saved;
         });
+    }
+
+    private function assertTargetKey(mixed $id): void
+    {
+        if ($id !== null) {
+            MorphKey::assertTarget($id, $this->getConnection());
+        }
     }
 
     public function getTable(): string

@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Str;
+use KirchDev\Pbac\Support\MorphKey;
 use RuntimeException;
 use Throwable;
 
@@ -119,12 +120,17 @@ final class SpatieMigrationService
                     $this->connection->statement("LOCK TABLE {$table} IN SHARE ROW EXCLUSIVE MODE");
                 }
                 $this->sourceNameExpression = $this->collatedSourceName();
-                $conflicts = $this->planRoleImport();
+                [$conflicts, $guardConflicts] = $this->planRoleImport();
                 if ($collapse) {
                     $conflicts = [...$conflicts, ...$this->directRoleConflicts()];
                 }
-                if ($conflicts !== []) {
-                    throw new RuntimeException('Conflicting roles: '.implode(', ', array_unique($conflicts)));
+                if ($conflicts !== [] || $guardConflicts !== []) {
+                    $message = 'Conflicting roles: '.implode(', ', array_unique([...$conflicts, ...$guardConflicts]));
+                    if ($guardConflicts !== []) {
+                        $message .= '. Use --guard to select one guard, --guard-prefix to prefix names, or --merge-guards to allow the merges.';
+                    }
+
+                    throw new RuntimeException($message);
                 }
                 $stats['permissions'] = $this->migratePermissions();
                 $stats['roles'] = $this->migrateRoles();
@@ -271,7 +277,7 @@ final class SpatieMigrationService
         return $count;
     }
 
-    /** @return list<string> */
+    /** @return array{list<string>, list<string>} */
     private function planRoleImport(): array
     {
         $teamAssignments = collect();
@@ -294,10 +300,18 @@ final class SpatieMigrationService
         $this->teamCopies = [];
         $this->teamCopyIds = [];
         $conflicts = [];
+        $guardConflicts = [];
         foreach ($names as $spelling) {
             $definitions = (clone $source)->where($this->connection->raw($this->sourceNameExpression), $spelling)
                 ->orderBy('id')->get();
             if (! $this->options->withTeams) {
+                if (! $this->options->mergeGuards) {
+                    $guards = $definitions->pluck('guard_name')->map(fn ($guard) => (string) $guard)->uniqueStrict()->sort(SORT_STRING);
+                    if ($guards->count() > 1) {
+                        $guardNames = $guards->map(fn (string $guard) => $guard === '' ? '<none>' : $guard)->implode(', ');
+                        $guardConflicts[] = $spelling.' (guards: '.$guardNames.')';
+                    }
+                }
                 $destination = $this->connection->table($this->options->targetTables['roles'])->where('name', $spelling)->whereNull('context_type')->value('id');
                 if ($destination !== null && ! $this->matchesSourceGrants($destination, $definitions->flatMap(fn ($row) => $this->sourceGrantIds($row->id))->all())) {
                     $conflicts[] = $spelling;
@@ -343,7 +357,7 @@ final class SpatieMigrationService
             }
         }
 
-        return $conflicts;
+        return [$conflicts, $guardConflicts];
     }
 
     /** @return literal-string */
@@ -586,6 +600,7 @@ final class SpatieMigrationService
                 return;
             }
 
+            $modelId = $this->validatedHolderKey($row->{$this->options->sourceColumns['model_morph']}, 'model_has_roles', $row->source_role_id);
             $team = $this->roleMap[$row->source_role_id]['team'];
             $assignedTeam = $this->teamId($row);
             if ($team === null && $assignedTeam !== null) {
@@ -597,7 +612,7 @@ final class SpatieMigrationService
                 'only_for_role_id' => null,
                 $this->options->targetColumns['role_pivot'] => $roleId,
                 'model_type' => $row->model_type,
-                $this->options->targetColumns['model_morph'] => $row->{$this->options->sourceColumns['model_morph']},
+                $this->options->targetColumns['model_morph'] => $modelId,
             ]);
 
             $count++;
@@ -673,6 +688,7 @@ final class SpatieMigrationService
         $this->applyGuardFilter($source);
         foreach ($principals->get() as $principal) {
             $name = $principal->role_name;
+            $holderId = $this->validatedHolderKey($principal->model_id, 'model_has_permissions', $name);
             $team = $principal->team_id;
             $type = $team === null ? null : $this->teamType;
             $definitions = (clone $source)->where($this->connection->raw($this->sourceNameExpression), $name)->get();
@@ -691,7 +707,7 @@ final class SpatieMigrationService
             $model = $this->options->targetColumns['model_morph'];
             $members = $this->connection->table($this->options->targetTables['model_has_roles'])
                 ->where($this->options->targetColumns['role_pivot'], $id);
-            $owner = ['model_type' => $principal->model_type, $model => $principal->model_id, 'only_for_role_id' => null];
+            $owner = ['model_type' => $principal->model_type, $model => $holderId, 'only_for_role_id' => null];
             if ($members->count() !== 1 || ! $members->where($owner)->exists()) {
                 $conflicts[] = $name;
 
@@ -728,7 +744,7 @@ final class SpatieMigrationService
 
             $team = $this->teamId($row);
             $type = $team === null ? null : $this->teamType;
-            $modelId = $row->{$sourceModelMorph};
+            $modelId = $this->validatedHolderKey($row->{$sourceModelMorph}, 'model_has_permissions', $row->{$sourcePermissionPivot});
             $roleName = 'user:'.$modelId.($team === null ? '' : ':team:'.$team);
             $unique = ['name' => $roleName, 'context_type' => $type, 'context_id' => $team === null ? null : (string) $team];
 
@@ -748,6 +764,18 @@ final class SpatieMigrationService
         });
 
         return $count;
+    }
+
+    /** @param 'model_has_roles'|'model_has_permissions' $source */
+    private function validatedHolderKey(mixed $id, string $source, int|string $reference): int|string
+    {
+        if ((! is_int($id) && ! is_string($id)) || ! MorphKey::fitsHolder($id, $this->connection)) {
+            $key = var_export($id, true);
+
+            throw new RuntimeException("PBAC holder key {$key} in source table [{$this->options->sourceTables[$source]}], reference [{$reference}], cannot be stored exactly.");
+        }
+
+        return $id;
     }
 
     private function resolveTargetPermissionId(int|string $sourceId): int|string|null

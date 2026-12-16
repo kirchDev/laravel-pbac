@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace KirchDev\Pbac\Authorization;
 
-use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -68,6 +68,14 @@ final class PbacAuthorizer implements Authorizer
         }
 
         $effectiveContexts = $recordContexts === null ? $activeIds : array_intersect_key($activeIds, $recordContexts);
+        if ($recordContexts === null && $target !== null) {
+            $effectiveContexts = array_filter(
+                $activeIds,
+                static fn (ModelIdentifier $context): bool => $context->type !== $target->type
+                    || (string) $context->id === (string) $target->id,
+            );
+        }
+
         try {
             if ($batch === null) {
                 $policy = $this->policies->inspect($actor, $ability, $arguments, $contexts, $target, $record, $activeIds, $recordContexts);
@@ -113,7 +121,7 @@ final class PbacAuthorizer implements Authorizer
      * @param  array<string, ModelIdentifier>  $contexts
      * @param  array<string, ModelIdentifier>  $activeIds
      */
-    private function inspectFresh(mixed $actor, string $ability, ?Model $record, ?ModelIdentifier $target, array $contexts, array $activeIds, bool &$cacheable, ?BatchReads $batch, ?ConnectionInterface $connection): ?Decision
+    private function inspectFresh(mixed $actor, string $ability, ?Model $record, ?ModelIdentifier $target, array $contexts, array $activeIds, bool &$cacheable, ?BatchReads $batch, ?Connection $connection): ?Decision
     {
         $trace = new DecisionTrace;
 
