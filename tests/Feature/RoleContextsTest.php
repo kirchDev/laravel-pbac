@@ -8,6 +8,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use KirchDev\Pbac\Facades\Pbac;
+use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\ContextOwnedProject;
 use KirchDev\Pbac\Tests\Fixtures\Project;
@@ -61,6 +62,20 @@ it('binds separate role definitions and permissions to each context', function (
         ->and(Pbac::inContext($second, fn () => $actor->can('edit')))->toBeFalse()
         ->and(Pbac::inContext($second, fn () => $actor->can('publish')))->toBeTrue()
         ->and($actor->can('visit'))->toBeTrue();
+});
+
+it('refreshes authorization in the active context after a role is deleted quietly', function () {
+    $actor = User::create(['name' => 'Alice', 'email' => 'alice@example.test']);
+    $project = projectContext(1);
+    $role = Role::findOrCreate('editor', $project)->givePermissionTo(Permission::findOrCreate('projects.update'));
+    $read = Role::findOrCreate('reader', $project)->givePermissionTo('projects.read');
+    $actor->assignRoles($role, $read, context: $project);
+    Pbac::setContext($project);
+
+    expect($actor->can('projects.update'))->toBeTrue();
+    $role->deleteQuietly();
+    expect($actor->can('projects.update'))->toBeFalse()
+        ->and($actor->can('projects.read'))->toBeTrue();
 });
 
 it('uses only global roles for records outside the active context, even after a cached check', function () {

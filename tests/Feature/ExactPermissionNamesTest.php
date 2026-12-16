@@ -26,11 +26,15 @@ it('finds permissions by exact name and respects the unique index when creating 
     expect(Permission::findByName('reports.read')->is($permission))->toBeTrue();
     expect(fn () => Permission::findByName('Reports.Read'))->toThrow(ModelNotFoundException::class);
 
+    $permissionCount = Permission::count();
+    expect($role->hasPermissionTo('Reports.Read'))->toBeFalse()
+        ->and($role->revokePermissionTo('Reports.Read'))->toBe($role)
+        ->and(Permission::count())->toBe($permissionCount);
+
     if (Schema::getConnection()->getDriverName() === 'pgsql') {
         expect(Permission::findOrCreate('Reports.Read')->is($permission))->toBeFalse();
     } else {
         expect(fn () => Permission::findOrCreate('Reports.Read'))->toThrow(UniqueConstraintViolationException::class);
-        expect(fn () => $role->revokePermissionTo('Reports.Read'))->toThrow(UniqueConstraintViolationException::class);
     }
 
     expect(Permission::findOrCreate('reports.read')->is($permission))->toBeTrue()

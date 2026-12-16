@@ -75,6 +75,34 @@ it('touches permissions only when givePermissionTo creates the grant', function 
     expect($permission->fresh()->updated_at->equalTo($touched))->toBeTrue();
 });
 
+it('rolls back a role rollout when a grant observer cancels the write', function () {
+    $permission = Permission::findOrCreate('projects.update');
+    GuardedRolePermission::creating(fn (): bool => false);
+
+    expect(fn () => DB::transaction(fn () => Role::findOrCreate('editor')->givePermissionTo($permission)))
+        ->toThrow(RuntimeException::class, 'Permission grant save was cancelled.');
+    expect(Role::query()->where('name', 'editor')->exists())->toBeFalse();
+});
+
+it('aborts a grant relation write when a dirty pivot update is cancelled', function (string $direction, string $writer) {
+    Schema::table('role_has_permissions', fn (Blueprint $table) => $table->string('note')->nullable());
+    [$parent, $related] = grantRelationModels($direction);
+    $kept = $related::findOrCreate('kept');
+    $relation = $parent->{$direction}()->withPivot('note');
+    $relation->attach($kept);
+    $relation->attach($related, ['note' => 'original']);
+    GuardedRolePermission::updating(fn (): bool => false);
+
+    $write = $writer === 'sync'
+        ? fn () => $relation->sync([$related->getKey() => ['note' => 'changed']])
+        : fn () => $relation->updateExistingPivot($related, ['note' => 'changed']);
+
+    expect($relation->updateExistingPivot($related, ['note' => 'original']))->toBe(0)
+        ->and($write)->toThrow(RuntimeException::class, 'Permission grant save was cancelled.')
+        ->and($relation->count())->toBe(2)
+        ->and($relation->whereKey($related->getKey())->sole()->pivot->note)->toBe('original');
+})->with(['permissions', 'roles'])->with(['sync', 'updateExistingPivot']);
+
 it('rejects a conflicting regrant without changing any grant or touched timestamp', function (string $direction, string $writer, ?string $original, ?string $requested) {
     [$parent, $related] = grantRelationModels($direction);
     $new = $related::findOrCreate('new');
