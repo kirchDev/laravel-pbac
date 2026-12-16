@@ -55,8 +55,6 @@ final class PbacAuthorizer implements Authorizer
     {
         $contexts = $this->manager->currentContexts();
         if (($actor instanceof Model && ! PbacConnection::matches($actor))
-            || ($record !== null && ! PbacConnection::matches($record))
-            || ! PbacConnection::matchesAll($contexts)
             || ! PbacConnection::storageMatches()) {
             return $this->publishDecision($actor, $ability, $this->connectionMismatch($actor, $ability, $arguments, $contexts, $batch));
         }
@@ -74,10 +72,6 @@ final class PbacAuthorizer implements Authorizer
         } catch (Throwable $failure) {
             return $this->publishDecision($actor, $ability, $this->contextResolutionFailure($actor, $ability, $failure, $batch));
         }
-        if ($ownedContexts !== null && ! PbacConnection::matchesAll($ownedContexts)) {
-            return $this->publishDecision($actor, $ability, $this->connectionMismatch($actor, $ability, $arguments, $contexts, $batch));
-        }
-
         $effectiveContexts = $recordContexts === null ? $activeIds : array_intersect_key($activeIds, $recordContexts);
         try {
             if ($batch === null) {

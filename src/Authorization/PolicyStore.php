@@ -57,7 +57,6 @@ final class PolicyStore implements Resettable
             throw new InvalidArgumentException('Choose users, guests or all for the policy audience.');
         }
 
-        PbacConnection::assertModelArguments($context);
         PbacConnection::assertStorageMatches();
         $scope = $context === null ? null : ModelIdentifier::fromModel($context);
         $attributes = ['name' => $name, 'applies_to' => $appliesTo, 'all_permissions' => $allPermissions, 'context_type' => $scope?->type, 'context_id' => $scope?->id];

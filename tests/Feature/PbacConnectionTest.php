@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KirchDev\Pbac\Facades\Pbac;
@@ -10,7 +11,6 @@ use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\ContextOwnedProject;
 use KirchDev\Pbac\Tests\Fixtures\ExampleAccessPolicy;
-use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
 it('denies managed abilities for holders outside the PBAC connection', function () {
@@ -77,7 +77,7 @@ it('preserves the holder when a permanent delete is rejected on another connecti
         ->and(User::on('other')->find($holder->getKey()))->not->toBeNull();
 });
 
-it('denies mismatched targets and contexts in single and batched checks', function () {
+it('allows targets and contexts on another connection in single and batched checks', function () {
     config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
     $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
     $role = Role::findOrCreate('reader')->givePermissionTo('records.read');
@@ -86,7 +86,7 @@ it('denies mismatched targets and contexts in single and batched checks', functi
     $project = projectContext(1);
     $other = (clone $project)->setConnection('other');
     expect($holder->can('records.read', $project))->toBeTrue()
-        ->and($holder->can('records.read', $other))->toBeFalse();
+        ->and($holder->can('records.read', $other))->toBeTrue();
 
     $owned = new ContextOwnedProject;
     $owned->forceFill(['id' => 2]);
@@ -94,33 +94,99 @@ it('denies mismatched targets and contexts in single and batched checks', functi
     $decisions = Pbac::inspectMany($holder, 'records.read', collect([$project, $other, $owned]));
     expect($decisions->map(fn ($decision) => $decision?->reason())->all())->toBe([
         'pbac.role_permission_allowed',
-        'pbac.connection_mismatch',
-        'pbac.connection_mismatch',
+        'pbac.role_permission_allowed',
+        'pbac.role_permission_allowed',
     ]);
 
     Pbac::setContext([$project, $other]);
-    expect($holder->can('records.read'))->toBeFalse()
-        ->and($holder->permissionNames())->toBe([]);
+    expect($holder->can('records.read'))->toBeTrue()
+        ->and($holder->permissionNames())->toBe(['records.read']);
 });
 
-it('rejects mismatched models before writing assignments, grants or policies', function () {
+it('writes and removes grants and assignments for targets and contexts on another connection', function () {
+    config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $context = projectContext(1)->setConnection('other');
+    $target = projectContext(2)->setConnection('other');
+    $role = Role::findOrCreate('reader', $context)->givePermissionTo('records.read', $target);
+
+    $holder->assignRole($role, context: $context);
+
+    expect($holder->hasRole($role, context: $context))->toBeTrue()
+        ->and($role->hasPermissionTo('records.read', $target))->toBeTrue()
+        ->and($holder->can('records.read', $target))->toBeFalse();
+
+    Pbac::inContext($context, function () use ($holder, $role, $target): void {
+        expect($holder->can('records.read', $target))->toBeTrue();
+
+        $role->revokePermissionTo('records.read', $target);
+        expect($holder->can('records.read', $target))->toBeFalse();
+
+        $holder->syncRoles([]);
+        expect($holder->hasRole($role))->toBeFalse();
+    });
+});
+
+it('saves and applies policies with a context on another connection', function () {
     config([
         'database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:'],
         'pbac.policies' => ['reader' => ExampleAccessPolicy::class],
     ]);
     $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $context = projectContext(1)->setConnection('other');
+    Permission::findOrCreate('records.read');
+
+    Pbac::policies()->save('reader', 'users', permissions: ['records.read'], context: $context);
+
+    expect($holder->can('records.read'))->toBeFalse()
+        ->and(Pbac::inContext($context, fn () => $holder->can('records.read')))->toBeTrue();
+});
+
+it('resolves a context on its own connection when assigning a role from the console', function () {
+    config([
+        'database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:'],
+        'pbac.connection' => DB::getDefaultConnection(),
+    ]);
+    $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    Schema::connection('other')->create('projects', function (Blueprint $table): void {
+        $table->id();
+        $table->string('name');
+    });
+
+    $previous = DB::getDefaultConnection();
+    DB::setDefaultConnection('other');
+
+    try {
+        $context = projectContext(1);
+        $role = Role::findOrCreate('reader', $context);
+
+        $options = [
+            'identifier' => (string) $holder->getKey(),
+            'role' => 'reader',
+            '--context-type' => $context->getMorphClass(),
+            '--context-id' => (string) $context->getKey(),
+        ];
+        $this->artisan('pbac:role:assign', $options)->assertSuccessful();
+        expect($holder->hasRole($role, context: $context))->toBeTrue();
+    } finally {
+        DB::setDefaultConnection($previous);
+    }
+});
+
+it('rejects mismatched holders and storage models before writing assignments or grants', function () {
+    config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
     $otherHolder = (new User)->setConnection('other');
     $role = Role::findOrCreate('reader');
     $otherRole = (clone $role)->setConnection('other');
-    $otherProject = (new Project)->setConnection('other');
+    $permission = Permission::findOrCreate('records.read');
+    $otherPermission = (clone $permission)->setConnection('other');
 
     expect(fn () => $otherHolder->roles())->toThrow(InvalidArgumentException::class, 'PBAC connection')
         ->and($otherHolder->hasRole($role, global: true))->toBeFalse()
         ->and(fn () => $holder->assignRole($otherRole, global: true))->toThrow(InvalidArgumentException::class, 'PBAC connection')
         ->and(fn () => $holder->roles()->attach($otherRole))->toThrow(InvalidArgumentException::class, 'PBAC connection')
-        ->and(fn () => $role->givePermissionTo('records.read', $otherProject))->toThrow(InvalidArgumentException::class, 'PBAC connection')
-        ->and(fn () => Pbac::policies()->save('reader', 'users', allPermissions: true, context: $otherProject))->toThrow(InvalidArgumentException::class, 'PBAC connection')
+        ->and(fn () => $role->givePermissionTo($otherPermission))->toThrow(InvalidArgumentException::class, 'PBAC connection')
         ->and($holder->roles()->count())->toBe(0)
-        ->and(Permission::query()->count())->toBe(0)
-        ->and(Pbac::policies()->entries())->toBeEmpty();
+        ->and($role->hasPermissionTo($permission))->toBeFalse();
 });

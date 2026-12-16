@@ -117,7 +117,6 @@ class Role extends Model
         if (is_string($context) || ($context !== null && ! $context->exists)) {
             throw new InvalidArgumentException('Pass a persisted context model when resolving a scoped role.');
         }
-        PbacConnection::assertModelArguments($context);
         $identity = $context === null ? null : ModelIdentifier::fromModel($context);
 
         return ['context_type' => $identity?->type, 'context_id' => $identity === null ? null : (string) $identity->id];
@@ -150,7 +149,7 @@ class Role extends Model
     public function givePermissionTo(Permission|string $permission, ?Model $target = null, ?string $when = null): static
     {
         $this->assertPersisted();
-        PbacConnection::assertModelArguments([$permission, $target]);
+        PbacConnection::assertModelArguments($permission);
         PermissionConditions::assertRegistered($when);
         $identifier = $target === null ? null : ModelIdentifier::fromModel($target);
         $relation = $this->permissions();
@@ -166,7 +165,7 @@ class Role extends Model
 
     public function revokePermissionTo(Permission|string $permission, ?Model $target = null): static
     {
-        PbacConnection::assertModelArguments([$this, $permission, $target]);
+        PbacConnection::assertModelArguments([$this, $permission]);
         PbacConnection::assertStorageMatches();
         $this->assertPersisted();
 
@@ -192,7 +191,8 @@ class Role extends Model
 
     public function hasPermissionTo(Permission|string $permission, ?Model $target = null): bool
     {
-        if (! PbacConnection::matchesAll(array_filter([$this, $permission instanceof Model ? $permission : null, $target]))
+        if (! PbacConnection::matches($this)
+            || ($permission instanceof Model && ! PbacConnection::matches($permission))
             || ! PbacConnection::storageMatches()) {
             return false;
         }

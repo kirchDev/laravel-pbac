@@ -26,10 +26,7 @@ final class RolePermissionQuery
     /** @param array<string, ModelIdentifier>|null $effectiveContexts */
     public function actorHasPermission(Model $actor, Model $permission, Model|ModelIdentifier|null $target = null, bool $includeContext = true, ?DecisionTrace $trace = null, bool &$cacheable = true, ?array $effectiveContexts = null): bool
     {
-        if (! PbacConnection::matches($actor)
-            || ! PbacConnection::matches($permission)
-            || ($target instanceof Model && ! PbacConnection::matches($target))
-            || ($includeContext && ! PbacConnection::matchesAll($this->manager->currentContexts()))) {
+        if (! PbacConnection::matches($actor) || ! PbacConnection::matches($permission)) {
             return false;
         }
 
@@ -91,7 +88,7 @@ final class RolePermissionQuery
      */
     public function untargetedPermissionNamesFor(Model $actor): array
     {
-        if (! $this->canListFor($actor) || ! PbacConnection::matchesAll($this->manager->currentContexts())) {
+        if (! $this->canListFor($actor)) {
             return [];
         }
 

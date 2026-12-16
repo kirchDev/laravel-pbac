@@ -44,8 +44,8 @@ abstract class RoleCommand extends Command
         }
         if (is_string($type) && is_string($id)) {
             $class = Relation::getMorphedModel($type) ?? $type;
-            $contextModel = is_subclass_of($class, Model::class) ? PbacConnection::bindImplicit(new $class) : null;
-            if ($contextModel === null || ! PbacConnection::matches($contextModel) || ! ($context = $contextModel->newQuery()->find($id))) {
+            $contextModel = is_subclass_of($class, Model::class) ? new $class : null;
+            if ($contextModel === null || ! ($context = $contextModel->newQuery()->find($id))) {
                 $this->components->error("Context [{$type}:{$id}] could not be found.");
 
                 return self::FAILURE;

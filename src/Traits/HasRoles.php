@@ -132,7 +132,7 @@ trait HasRoles
 
     public function assignRoles(Model|string|int|bool|null ...$roles): static
     {
-        $this->assertAssignmentConnections($roles, ($roles['global'] ?? false) === false && ! isset($roles['context']));
+        $this->assertAssignmentConnections($roles);
 
         return $this->withLockedRoleAssignments(function () use ($roles): void {
             [$roles, $scope, $restriction] = $this->assignmentArguments($roles);
@@ -148,7 +148,7 @@ trait HasRoles
 
     public function removeRoles(Model|string|int|bool|null ...$roles): static
     {
-        $this->assertAssignmentConnections($roles, ($roles['global'] ?? false) === false && ! isset($roles['context']));
+        $this->assertAssignmentConnections($roles);
 
         return $this->withLockedRoleAssignments(function () use ($roles): void {
             [$roles, $scope, $restriction] = $this->assignmentArguments($roles);
@@ -168,7 +168,8 @@ trait HasRoles
     public function syncRoles(iterable $roles, bool $global = false, ?Model $context = null): static
     {
         $roles = is_array($roles) ? $roles : iterator_to_array($roles, preserve_keys: false);
-        $this->assertAssignmentConnections([$context, $roles], ! $global && $context === null);
+        $this->roles();
+        PbacConnection::assertModelArguments($roles);
         $scope = $this->assignmentContext($global, $context);
 
         return $this->withLockedRoleAssignments(function () use ($scope, $roles): void {
@@ -240,13 +241,11 @@ trait HasRoles
     }
 
     /** @param array<array-key, mixed> $arguments */
-    private function assertAssignmentConnections(array $arguments, bool $usesActiveContext): void
+    private function assertAssignmentConnections(array $arguments): void
     {
         $this->roles();
+        unset($arguments['context']);
         PbacConnection::assertModelArguments($arguments);
-        if ($usesActiveContext) {
-            PbacConnection::assertModelArguments(app(PbacManager::class)->currentContexts());
-        }
     }
 
     private static function assignmentLockKey(string $type, mixed $id): string
@@ -328,8 +327,6 @@ trait HasRoles
         if ($context === null) {
             throw new InvalidArgumentException('No active context. Pass a context or global: true.');
         }
-
-        PbacConnection::assertMatches($context);
 
         return ModelIdentifier::fromModel($context);
     }
