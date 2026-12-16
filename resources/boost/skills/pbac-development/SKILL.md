@@ -73,6 +73,10 @@ configured fallback determines whether Laravel continues to its own gates and po
 So a policy that stops firing after installing PBAC usually means the ability now exists as a
 `Permission` row, and PBAC is answering it instead.
 
+When a Laravel policy delegates to PBAC, keep its outer ability out of the permissions table.
+Have the Laravel policy activate the record's own contexts with `Pbac::inContext()` and check
+a separate PBAC permission with the record as the target.
+
 ## Context-scoped checks
 
 ```php
@@ -84,7 +88,9 @@ $user->assignRole('support', global: true);
 - Create a scoped role with `$roleModel::findOrCreate('editor', $project)`. It belongs to that project. Other projects may give their own editor roles different permissions. Global roles count in every context.
 - `Pbac::setContext()` and `Pbac::inContext()` accept one model, a list of models or `null`. `Pbac::currentContexts()` returns a deduplicated list. `inContext()` clears the decision cache on entry and exit and restores the previous list when the callback completes or throws.
 - With multiple active contexts, pass an explicit `context:` to assign, remove, sync or check a role with `hasRole()`. Use `global: true` to select global roles.
-- A record implementing `KirchDev\Pbac\Contracts\HasPbacContext` can return one model, a list or `null` from `pbacContext()`. Scoped role grants and policy allowances must match both an active context and one of the record's contexts. An empty list or `null` leaves global grants available.
+- A record implementing `KirchDev\Pbac\Contracts\HasPbacContext` can return one persisted model, a list of persisted models and optional `null` entries, or `null` from `pbacContext()`. Scoped role grants and policy allowances must match both an active context and one of the record's contexts. PBAC skips `null` entries and leaves global grants available when the record has no owners.
+- Return all applicable persisted owners in one flat list. PBAC reads the record's `pbacContext()` once per check and does not follow owners' contexts. Include `$this` and make it active when roles bound to the record should count.
+- Eager-load all owner relations before authorization, especially for lists.
 - A scoped policy denial can apply when its context is active, when the record names the context or when the record is the context itself. Conditions and policies receive the full active context list as `array $contexts`.
 
 ## Debugging a decision
@@ -104,6 +110,11 @@ shows the granting context's morph type and ID. In production the trace
 context is redacted by default; `Pbac::withUnredactedTrace(fn () => ...)` lifts that for one block.
 `pbac.trace.log.enabled` writes decisions to the logger instead; `trace.log.on` picks `deny`
 (default) or `all`.
+
+`pbac.context_resolution_failed` and the `context_resolution_failed` trace step indicate a
+failure resolving the target's owning contexts. Laravel receives the original exception.
+Eager-load the relations used by `pbacContext()` before checking a collection with strict
+lazy loading enabled.
 
 ## Testing
 

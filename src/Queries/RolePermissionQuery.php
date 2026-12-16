@@ -39,9 +39,23 @@ final class RolePermissionQuery
         $grants = $this->liveAssignments($query, $actor, $cacheable);
         $cacheable = $cacheable && $grants->every(static fn (object $grant): bool => $grant->condition === null);
 
+        return $this->grantsAllow($grants, $actor, $permission, $record, $trace);
+    }
+
+    /**
+     * @param  iterable<stdClass>  $grants
+     * @param  array<string, ModelIdentifier>|null  $contexts
+     */
+    public function grantsAllow(iterable $grants, Model $actor, Model $permission, ?Model $record, ?DecisionTrace $trace, ?array $contexts = null): bool
+    {
         foreach ($grants as $grant) {
+            if ($contexts !== null && ! $this->scopeMatches($grant, $contexts)) {
+                continue;
+            }
             if ($grant->condition === null || $this->conditionAllows($grant->condition, $actor, $permission, $record)) {
-                $trace?->add('role_permission_grant', (array) $grant);
+                $details = (array) $grant;
+                unset($details['target_type'], $details['target_id']);
+                $trace?->add('role_permission_grant', $details);
 
                 return true;
             }
@@ -89,14 +103,55 @@ final class RolePermissionQuery
             ->map(static fn (mixed $name): string => (string) $name)->all());
     }
 
-    /** @param array<array-key, ModelIdentifier> $contexts */
-    private function actorRolePermissionQuery(Model $actor, array $contexts): QueryBuilder
+    /**
+     * @param  array<string, ModelIdentifier>|null  $contexts
+     * @return Collection<int, stdClass>
+     */
+    public function grantsFor(Model $actor, Model $permission, ?array $contexts = null): Collection
+    {
+        $permissionPivot = $this->permissionPivotKey();
+        $targetMorphKey = $this->targetMorphKey();
+        $query = $this->actorRolePermissionQuery($actor, null)
+            ->where("role_permissions.{$permissionPivot}", ModelIdentifier::persistedKey($permission))
+            ->select('roles.id as role_id', 'roles.name as role', 'roles.context_type', 'roles.context_id', 'role_permissions.condition',
+                'role_permissions.target_type', "role_permissions.{$targetMorphKey} as target_id")
+            ->orderBy('roles.id');
+
+        $rows = $this->assignmentRows($query)->filter(fn (stdClass $row): bool => ($row->context_type === null) === ($row->context_id === null)
+            && ($row->target_type === null) === ($row->target_id === null)
+            && ($contexts === null || $this->scopeMatches($row, $contexts)));
+
+        return $this->liveRows($rows, $actor);
+    }
+
+    /** @param array<string, ModelIdentifier> $contexts */
+    private function scopeMatches(stdClass $row, array $contexts): bool
+    {
+        return $row->context_type === null || isset($contexts[ModelIdentifier::keyFor($row->context_type, $row->context_id)]);
+    }
+
+    /** @param array<array-key, ModelIdentifier>|null $contexts */
+    private function actorRolePermissionQuery(Model $actor, ?array $contexts): QueryBuilder
     {
         $tableNames = $this->tableNames();
         $rolePivot = $this->rolePivotKey();
 
         return $this->actorAssignments($actor, $contexts)
             ->join("{$tableNames['role_has_permissions']} as role_permissions", 'roles.id', '=', "role_permissions.{$rolePivot}");
+    }
+
+    /** @return list<ModelIdentifier> */
+    public function roleContexts(Model $actor, string $contextType): array
+    {
+        $query = $this->actorAssignments($actor, null)->where('roles.context_type', $contextType)
+            ->whereNotNull('roles.context_id')->select('roles.context_type', 'roles.context_id');
+        $contexts = [];
+        foreach ($this->liveAssignments($query, $actor) as $row) {
+            $context = ModelIdentifier::fromKey($row->context_type, $row->context_id);
+            $contexts[$context->key()] = $context;
+        }
+
+        return array_values($contexts);
     }
 
     public function actorHasRole(Model $actor, int|string $role, ?ModelIdentifier $context): bool
@@ -109,7 +164,21 @@ final class RolePermissionQuery
     /** @return Collection<int, stdClass> */
     private function liveAssignments(QueryBuilder $query, Model $actor, bool &$cacheable = true): Collection
     {
-        $rows = $query->addSelect('model_roles.model_type as holder_type', 'model_roles.'.$this->modelMorphKey().' as holder_id')->get();
+        return $this->liveRows($this->assignmentRows($query), $actor, $cacheable);
+    }
+
+    /** @return Collection<int, stdClass> */
+    private function assignmentRows(QueryBuilder $query): Collection
+    {
+        return $query->addSelect('model_roles.model_type as holder_type', 'model_roles.'.$this->modelMorphKey().' as holder_id')->get();
+    }
+
+    /**
+     * @param  Collection<int, stdClass>  $rows
+     * @return Collection<int, stdClass>
+     */
+    private function liveRows(Collection $rows, Model $actor, bool &$cacheable = true): Collection
+    {
         $isDirect = static fn (stdClass $row): bool => $row->holder_type === $actor->getMorphClass() && (string) $row->holder_id === (string) ModelIdentifier::persistedKey($actor);
         $inherited = $rows->reject($isDirect);
         if ($inherited->isEmpty()) {
@@ -123,24 +192,30 @@ final class RolePermissionQuery
             $class = Relation::getMorphedModel((string) $type) ?? (string) $type;
             if (is_subclass_of($class, Model::class)) {
                 $holder = new $class;
-                $live[$type] = $holder->newQuery()->whereKey($assignments->pluck('holder_id')->all())
-                    ->pluck($holder->getKeyName())->flip()->all();
+                $live[$type] = [];
+                $ids = $assignments->pluck('holder_id')->uniqueStrict();
+                foreach ($ids->chunk(900) as $chunk) {
+                    $live[$type] += $holder->newQuery()->useWritePdo()->whereKey($chunk->all())
+                        ->pluck($holder->getKeyName())->flip()->all();
+                }
             }
         }
 
         return $rows->filter(static fn (stdClass $row): bool => $isDirect($row) || isset($live[$row->holder_type][$row->holder_id]));
     }
 
-    /** @param array<array-key, ModelIdentifier> $contexts */
-    private function actorAssignments(Model $actor, array $contexts): QueryBuilder
+    /** @param array<array-key, ModelIdentifier>|null $contexts */
+    private function actorAssignments(Model $actor, ?array $contexts): QueryBuilder
     {
         $tableNames = $this->tableNames();
         $rolePivot = $this->rolePivotKey();
         $modelKey = $this->modelMorphKey();
-        $query = DB::table("{$tableNames['model_has_roles']} as model_roles")
+        $query = DB::table("{$tableNames['model_has_roles']} as model_roles")->useWritePdo()
             ->join("{$tableNames['roles']} as roles", "model_roles.{$rolePivot}", '=', 'roles.id');
 
-        $this->whereAssignmentMatchesContext($query, $contexts);
+        if ($contexts !== null) {
+            $this->whereAssignmentMatchesContext($query, $contexts);
+        }
 
         return $query->where(function (QueryBuilder $holders) use ($actor, $contexts, $modelKey): void {
             $holders->where(function (QueryBuilder $direct) use ($actor, $modelKey): void {

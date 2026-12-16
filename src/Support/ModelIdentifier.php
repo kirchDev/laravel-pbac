@@ -39,6 +39,12 @@ final readonly class ModelIdentifier
         return $model;
     }
 
+    /** @internal */
+    public static function fromKey(string $type, int|string $id): self
+    {
+        return new self($type, $id);
+    }
+
     public static function fromModel(Model $model): self
     {
         $key = self::persistedKey($model);
