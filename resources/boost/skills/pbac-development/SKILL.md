@@ -28,6 +28,8 @@ $role->givePermissionTo('posts.update');
 
 - `Role::givePermissionTo()` / `revokePermissionTo()` / `hasPermissionTo()` take a `Permission` or a
   permission name, plus an optional `?Model $target` for a grant that only applies to one record.
+  Only `givePermissionTo()` creates a missing permission by name. `hasPermissionTo()` returns
+  `false` for a missing name, and `revokePermissionTo()` leaves the role as it is.
 - Assignment happens on the authorizable side, through `HasRoles`: `assignRole`, `assignRoles`,
   `removeRole`, `removeRoles`, `syncRoles`, `hasRole`, `roles()`, `permissionNames()`.
 - Bootstrapping the first administrator is a data operation, not a migration. The package ships
@@ -121,9 +123,11 @@ context is redacted by default; `Pbac::withUnredactedTrace(fn () => ...)` lifts 
 (default) or `all`.
 
 `pbac.context_resolution_failed` and the `context_resolution_failed` trace step indicate a
-failure resolving the target's owning contexts. Laravel receives the original exception.
-Eager-load the relations used by `pbacContext()` before checking a collection with strict
-lazy loading enabled.
+failure identifying an active context or resolving the target's owning contexts. Laravel
+receives the original exception. Eager-load the relations used by `pbacContext()` before
+checking a collection with strict lazy loading enabled. Checks skip active instances
+whose Eloquent `exists` flag is false. Unsaved targets still reach callbacks and can
+match untargeted grants.
 
 ## Testing
 
