@@ -43,7 +43,7 @@ abstract class RoleCommand extends Command
         }
         if (is_string($type) && is_string($id)) {
             $class = Relation::getMorphedModel($type) ?? $type;
-            if (! is_subclass_of($class, Model::class) || ! ($context = $class::query()->find($id))) {
+            if (! is_subclass_of($class, Model::class) || ! ($context = $class::query()->useWritePdo()->find($id))) {
                 $this->components->error("Context [{$type}:{$id}] could not be found.");
 
                 return self::FAILURE;
@@ -115,6 +115,8 @@ abstract class RoleCommand extends Command
             return [];
         }
 
+        $relation->getQuery()->useWritePdo();
+
         return array_values($relation->get()->all());
     }
 
@@ -140,7 +142,7 @@ abstract class RoleCommand extends Command
 
         // Two matches are refused rather than silently resolved to the first row:
         // granting a role to the wrong record is not something a rerun undoes.
-        $matches = $instance->newQuery()->where($column, $identifier)->limit(2)->get();
+        $matches = $instance->newQuery()->useWritePdo()->where($column, $identifier)->limit(2)->get();
 
         if ($matches->count() > 1) {
             $this->components->error("Identifier [{$identifier}] is ambiguous on column [{$column}] of [{$class}]. Narrow it down.");

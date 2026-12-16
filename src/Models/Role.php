@@ -145,7 +145,11 @@ class Role extends Model
         $this->assertPersisted();
         PermissionConditions::assertRegistered($when);
         $identifier = $target === null ? null : ModelIdentifier::fromModel($target);
-        $permission = $this->resolvePermission($permission);
+        /** @var class-string<Permission> $permissionModel */
+        $permissionModel = config('pbac.models.permission', Permission::class);
+        $permission = $permission instanceof Permission
+            ? ModelIdentifier::relationParent($permission)
+            : $permissionModel::findOrCreate($permission);
         $this->permissions()->attach($permission, [
             'target_type' => $identifier?->type,
             config('pbac.column_names.target_morph_key', 'target_id') => $identifier?->id,
@@ -161,6 +165,10 @@ class Role extends Model
         $target = $target ? ModelIdentifier::fromModel($target) : null;
 
         $this->assertPersisted();
+
+        if ($permission === null) {
+            return $this;
+        }
 
         $table = config('pbac.table_names.role_has_permissions', 'role_has_permissions');
         $rolePivot = config('pbac.column_names.role_pivot_key') ?: 'role_id';
@@ -186,12 +194,17 @@ class Role extends Model
 
         $this->assertPersisted();
 
+        if ($permission === null) {
+            return false;
+        }
+
         $table = config('pbac.table_names.role_has_permissions', 'role_has_permissions');
         $rolePivot = config('pbac.column_names.role_pivot_key') ?: 'role_id';
         $permissionPivot = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
         $targetMorphKey = config('pbac.column_names.target_morph_key', 'target_id');
 
         return DB::table($table)
+            ->useWritePdo()
             ->where($rolePivot, $this->getKeyForSaveQuery())
             ->where($permissionPivot, ModelIdentifier::persistedKey($permission))
             ->where('target_type', $target?->type)
@@ -199,15 +212,16 @@ class Role extends Model
             ->exists();
     }
 
-    private function resolvePermission(Permission|string $permission): Permission
+    private function resolvePermission(Permission|string $permission): ?Permission
     {
         if ($permission instanceof Permission) {
             return ModelIdentifier::relationParent($permission);
         }
 
+        /** @var class-string<Permission> $permissionModel */
         $permissionModel = config('pbac.models.permission', Permission::class);
 
-        return $permissionModel::findOrCreate($permission);
+        return $permissionModel::query()->useWritePdo()->where('name', $permission)->first();
     }
 
     private function assertPersisted(): void
