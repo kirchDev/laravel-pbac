@@ -10,7 +10,9 @@ export default {
     return cmds;
   },
   '*.{json,jsonc,yml,yaml,md}': (filenames) => {
-    const validFiles = filenames.filter((f) => !f.includes('pnpm-lock.yaml'));
+    const validFiles = filenames.filter(
+      (f) => !f.includes('pnpm-lock.yaml') && !f.endsWith('CHANGELOG.md')
+    );
     return validFiles.length > 0
       ? `pnpm exec oxfmt ${validFiles.join(' ')}`
       : 'echo "No files to format"';

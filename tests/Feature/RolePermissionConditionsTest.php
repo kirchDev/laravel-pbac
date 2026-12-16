@@ -14,11 +14,10 @@ use KirchDev\Pbac\Tests\Fixtures\User;
 it('evaluates a conditional grant against the current actor, permission, context and record on every check', function () {
     config(['pbac.conditions' => ['project-editor' => ProjectEditorCondition::class]]);
     $user = User::create(['name' => 'Alice', 'email' => 'alice@example.test']);
-    $context = Project::create(['name' => 'Workspace']);
     $record = Project::create(['name' => 'Alice']);
-    $role = Role::findOrCreate('editor', $context)->givePermissionTo('projects.update', when: 'project-editor');
-    $user->assignRole($role, context: $context);
-    Pbac::setContext($context);
+    $role = Role::findOrCreate('editor', $record)->givePermissionTo('projects.update', when: 'project-editor');
+    $user->assignRole($role, context: $record);
+    Pbac::setContext($record);
 
     expect($user->can('projects.update', $record))->toBeTrue();
     $record->name = 'Bob';
@@ -138,13 +137,12 @@ it('checks an inherited conditional grant for the member and tolerates a failing
     config(['pbac.conditions' => ['project-editor' => ProjectEditorCondition::class]]);
     $actor = User::create(['name' => 'Alice', 'email' => 'alice@example.test']);
     $team = Team::create(['name' => 'Engineering']);
-    $context = Project::create(['name' => 'Workspace']);
     $record = Project::create(['name' => 'Alice']);
-    $role = Role::findOrCreate('editor', $context)->givePermissionTo('projects.update', $record, when: 'project-editor');
+    $role = Role::findOrCreate('editor', $record)->givePermissionTo('projects.update', $record, when: 'project-editor');
     $member = Role::findOrCreate('member', $team);
     $actor->assignRole($member, context: $team);
-    $team->assignRole($role, context: $context);
-    Pbac::setContext($context);
+    $team->assignRole($role, context: $record);
+    Pbac::setContext($record);
 
     expect($actor->can('projects.update', $record))->toBeTrue();
     app()->bind(ProjectEditorCondition::class, fn () => throw new RuntimeException('Condition unavailable'));
