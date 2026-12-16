@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Str;
+use KirchDev\Pbac\Support\MorphKey;
 use RuntimeException;
 use Throwable;
 
@@ -586,6 +587,7 @@ final class SpatieMigrationService
                 return;
             }
 
+            $modelId = $this->validatedHolderKey($row->{$this->options->sourceColumns['model_morph']}, 'model_has_roles', $row->source_role_id);
             $team = $this->roleMap[$row->source_role_id]['team'];
             $assignedTeam = $this->teamId($row);
             if ($team === null && $assignedTeam !== null) {
@@ -597,7 +599,7 @@ final class SpatieMigrationService
                 'only_for_role_id' => null,
                 $this->options->targetColumns['role_pivot'] => $roleId,
                 'model_type' => $row->model_type,
-                $this->options->targetColumns['model_morph'] => $row->{$this->options->sourceColumns['model_morph']},
+                $this->options->targetColumns['model_morph'] => $modelId,
             ]);
 
             $count++;
@@ -673,6 +675,7 @@ final class SpatieMigrationService
         $this->applyGuardFilter($source);
         foreach ($principals->get() as $principal) {
             $name = $principal->role_name;
+            $holderId = $this->validatedHolderKey($principal->model_id, 'model_has_permissions', $name);
             $team = $principal->team_id;
             $type = $team === null ? null : $this->teamType;
             $definitions = (clone $source)->where($this->connection->raw($this->sourceNameExpression), $name)->get();
@@ -691,7 +694,7 @@ final class SpatieMigrationService
             $model = $this->options->targetColumns['model_morph'];
             $members = $this->connection->table($this->options->targetTables['model_has_roles'])
                 ->where($this->options->targetColumns['role_pivot'], $id);
-            $owner = ['model_type' => $principal->model_type, $model => $principal->model_id, 'only_for_role_id' => null];
+            $owner = ['model_type' => $principal->model_type, $model => $holderId, 'only_for_role_id' => null];
             if ($members->count() !== 1 || ! $members->where($owner)->exists()) {
                 $conflicts[] = $name;
 
@@ -728,7 +731,7 @@ final class SpatieMigrationService
 
             $team = $this->teamId($row);
             $type = $team === null ? null : $this->teamType;
-            $modelId = $row->{$sourceModelMorph};
+            $modelId = $this->validatedHolderKey($row->{$sourceModelMorph}, 'model_has_permissions', $row->{$sourcePermissionPivot});
             $roleName = 'user:'.$modelId.($team === null ? '' : ':team:'.$team);
             $unique = ['name' => $roleName, 'context_type' => $type, 'context_id' => $team === null ? null : (string) $team];
 
@@ -748,6 +751,18 @@ final class SpatieMigrationService
         });
 
         return $count;
+    }
+
+    /** @param 'model_has_roles'|'model_has_permissions' $source */
+    private function validatedHolderKey(mixed $id, string $source, int|string $reference): int|string
+    {
+        if ((! is_int($id) && ! is_string($id)) || ! MorphKey::fitsHolder($id, $this->connection)) {
+            $key = var_export($id, true);
+
+            throw new RuntimeException("PBAC holder key {$key} in source table [{$this->options->sourceTables[$source]}], reference [{$reference}], cannot be stored exactly.");
+        }
+
+        return $id;
     }
 
     private function resolveTargetPermissionId(int|string $sourceId): int|string|null
