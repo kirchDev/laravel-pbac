@@ -4,33 +4,41 @@ declare(strict_types=1);
 
 namespace KirchDev\Pbac\Authorization;
 
+use Illuminate\Database\ConnectionInterface;
 use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Decision\Decision;
+use WeakMap;
 
 final class DecisionCache implements Resettable
 {
     /**
-     * @var array<string, Decision|null>
+     * @var WeakMap<ConnectionInterface, array<string, Decision|null>>
      */
-    private array $items = [];
+    private WeakMap $items;
 
-    public function has(string $key): bool
+    public function __construct()
     {
-        return array_key_exists($key, $this->items);
+        $this->items = new WeakMap;
     }
 
-    public function get(string $key): ?Decision
+    public function has(ConnectionInterface $connection, string $key): bool
     {
-        return $this->items[$key] ?? null;
+        return array_key_exists($key, $this->items[$connection] ?? []);
     }
 
-    public function put(string $key, ?Decision $decision): void
+    public function get(ConnectionInterface $connection, string $key): ?Decision
     {
-        $this->items[$key] = $decision;
+        return $this->items[$connection][$key] ?? null;
+    }
+
+    public function put(ConnectionInterface $connection, string $key, ?Decision $decision): void
+    {
+        $this->items[$connection] ??= [];
+        $this->items[$connection][$key] = $decision;
     }
 
     public function reset(): void
     {
-        $this->items = [];
+        $this->items = new WeakMap;
     }
 }

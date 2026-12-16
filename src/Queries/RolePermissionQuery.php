@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KirchDev\Pbac\Queries;
 
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -23,12 +24,18 @@ final class RolePermissionQuery
         private readonly PbacManager $manager,
     ) {}
 
+    /** @internal */
+    public function connection(): ConnectionInterface
+    {
+        return DB::connection();
+    }
+
     /** @param array<string, ModelIdentifier>|null $effectiveContexts */
-    public function actorHasPermission(Model $actor, Model $permission, Model|ModelIdentifier|null $target = null, bool $includeContext = true, ?DecisionTrace $trace = null, bool &$cacheable = true, ?array $effectiveContexts = null): bool
+    public function actorHasPermission(Model $actor, Model $permission, Model|ModelIdentifier|null $target = null, bool $includeContext = true, ?DecisionTrace $trace = null, bool &$cacheable = true, ?array $effectiveContexts = null, ?ConnectionInterface $connection = null): bool
     {
         $permissionPivot = $this->permissionPivotKey();
         $effectiveContexts ??= $includeContext ? ModelIdentifier::index($this->manager->currentContexts()) : [];
-        $query = $this->actorRolePermissionQuery($actor, $effectiveContexts)
+        $query = $this->actorRolePermissionQuery($actor, $effectiveContexts, $connection ?? $this->connection())
             ->where("role_permissions.{$permissionPivot}", ModelIdentifier::persistedKey($permission));
 
         $record = $target instanceof Model ? $target : null;
@@ -88,7 +95,7 @@ final class RolePermissionQuery
         $permissionPivot = $this->permissionPivotKey();
         $targetMorphKey = $this->targetMorphKey();
 
-        $query = $this->actorRolePermissionQuery($actor, ModelIdentifier::index($this->manager->currentContexts()))
+        $query = $this->actorRolePermissionQuery($actor, ModelIdentifier::index($this->manager->currentContexts()), $this->connection())
             ->join("{$tableNames['permissions']} as permissions", "role_permissions.{$permissionPivot}", '=', 'permissions.id')
             ->whereNull('role_permissions.condition')
             ->whereNull('role_permissions.target_type')
@@ -111,7 +118,7 @@ final class RolePermissionQuery
     {
         $permissionPivot = $this->permissionPivotKey();
         $targetMorphKey = $this->targetMorphKey();
-        $query = $this->actorRolePermissionQuery($actor, null)
+        $query = $this->actorRolePermissionQuery($actor, null, $this->connection())
             ->where("role_permissions.{$permissionPivot}", ModelIdentifier::persistedKey($permission))
             ->select('roles.id as role_id', 'roles.name as role', 'roles.context_type', 'roles.context_id', 'role_permissions.condition',
                 'role_permissions.target_type', "role_permissions.{$targetMorphKey} as target_id")
@@ -131,19 +138,19 @@ final class RolePermissionQuery
     }
 
     /** @param array<array-key, ModelIdentifier>|null $contexts */
-    private function actorRolePermissionQuery(Model $actor, ?array $contexts): QueryBuilder
+    private function actorRolePermissionQuery(Model $actor, ?array $contexts, ConnectionInterface $connection): QueryBuilder
     {
         $tableNames = $this->tableNames();
         $rolePivot = $this->rolePivotKey();
 
-        return $this->actorAssignments($actor, $contexts)
+        return $this->actorAssignments($actor, $contexts, $connection)
             ->join("{$tableNames['role_has_permissions']} as role_permissions", 'roles.id', '=', "role_permissions.{$rolePivot}");
     }
 
     /** @return list<ModelIdentifier> */
     public function roleContexts(Model $actor, string $contextType): array
     {
-        $query = $this->actorAssignments($actor, null)->where('roles.context_type', $contextType)
+        $query = $this->actorAssignments($actor, null, $this->connection())->where('roles.context_type', $contextType)
             ->whereNotNull('roles.context_id')->select('roles.context_type', 'roles.context_id');
         $contexts = [];
         foreach ($this->liveAssignments($query, $actor) as $row) {
@@ -156,7 +163,7 @@ final class RolePermissionQuery
 
     public function actorHasRole(Model $actor, int|string $role, ?ModelIdentifier $context): bool
     {
-        $query = $this->actorAssignments($actor, $context === null ? [] : [$context])->where('roles.id', $role);
+        $query = $this->actorAssignments($actor, $context === null ? [] : [$context], $this->connection())->where('roles.id', $role);
 
         return $this->liveAssignments($query, $actor)->isNotEmpty();
     }
@@ -205,12 +212,12 @@ final class RolePermissionQuery
     }
 
     /** @param array<array-key, ModelIdentifier>|null $contexts */
-    private function actorAssignments(Model $actor, ?array $contexts): QueryBuilder
+    private function actorAssignments(Model $actor, ?array $contexts, ConnectionInterface $connection): QueryBuilder
     {
         $tableNames = $this->tableNames();
         $rolePivot = $this->rolePivotKey();
         $modelKey = $this->modelMorphKey();
-        $query = DB::table("{$tableNames['model_has_roles']} as model_roles")->useWritePdo()
+        $query = $connection->table("{$tableNames['model_has_roles']} as model_roles")->useWritePdo()
             ->join("{$tableNames['roles']} as roles", "model_roles.{$rolePivot}", '=', 'roles.id');
 
         if ($contexts !== null) {
@@ -224,17 +231,17 @@ final class RolePermissionQuery
             });
 
             if ($contexts !== []) {
-                $holders->orWhereExists($this->directMembershipsInHolder($actor));
+                $holders->orWhereExists($this->directMembershipsInHolder($actor, $holders->getConnection()));
             }
         });
     }
 
-    private function directMembershipsInHolder(Model $actor): QueryBuilder
+    private function directMembershipsInHolder(Model $actor, ConnectionInterface $connection): QueryBuilder
     {
         $tableNames = $this->tableNames();
         $rolePivot = $this->rolePivotKey();
         $modelKey = $this->modelMorphKey();
-        $members = DB::table("{$tableNames['model_has_roles']} as members");
+        $members = $connection->table("{$tableNames['model_has_roles']} as members");
 
         // Context identifiers are strings even when the holder uses integer or UUID keys.
         /** @var literal-string $key Grammar-quoted identifier from package configuration. */
@@ -247,7 +254,7 @@ final class RolePermissionQuery
             ->where('members.model_type', $actor->getMorphClass())
             ->where("members.{$modelKey}", ModelIdentifier::persistedKey($actor))
             ->whereColumn('membership_roles.context_type', 'model_roles.model_type')
-            ->whereColumn(DB::raw("CAST({$key} AS {$cast})"), '=', 'membership_roles.context_id')
+            ->whereColumn($connection->raw("CAST({$key} AS {$cast})"), '=', 'membership_roles.context_id')
             ->where(function (QueryBuilder $restriction) use ($rolePivot): void {
                 $restriction->whereNull('model_roles.only_for_role_id')
                     ->orWhereColumn('model_roles.only_for_role_id', "members.{$rolePivot}");

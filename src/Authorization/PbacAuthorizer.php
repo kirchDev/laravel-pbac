@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KirchDev\Pbac\Authorization;
 
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -83,17 +84,18 @@ final class PbacAuthorizer implements Authorizer
 
         $cacheKey = $this->cacheKey($actor, $ability, $target, $effectiveContexts);
 
-        $cacheable = $batch === null && ! DatabaseTransactions::active();
-        if ($cacheable && $this->cache->has($cacheKey)) {
-            $decision = $this->cache->get($cacheKey);
+        $connection = $batch === null ? $this->rolePermissionQuery->connection() : null;
+        $cacheable = $connection !== null && ! DatabaseTransactions::active();
+        if ($connection !== null && $cacheable && $this->cache->has($connection, $cacheKey)) {
+            $decision = $this->cache->get($connection, $cacheKey);
             $this->remember($decision);
 
             return $decision;
         }
 
-        $decision = $this->inspectFresh($actor, $ability, $record, $target, $effectiveContexts, $activeIds, $cacheable, $batch);
-        if ($cacheable) {
-            $this->cache->put($cacheKey, $decision);
+        $decision = $this->inspectFresh($actor, $ability, $record, $target, $effectiveContexts, $activeIds, $cacheable, $batch, $connection);
+        if ($connection !== null && $cacheable) {
+            $this->cache->put($connection, $cacheKey, $decision);
         }
 
         return $this->publishDecision($actor, $ability, $decision);
@@ -111,7 +113,7 @@ final class PbacAuthorizer implements Authorizer
      * @param  array<string, ModelIdentifier>  $contexts
      * @param  array<string, ModelIdentifier>  $activeIds
      */
-    private function inspectFresh(mixed $actor, string $ability, ?Model $record, ?ModelIdentifier $target, array $contexts, array $activeIds, bool &$cacheable, ?BatchReads $batch): ?Decision
+    private function inspectFresh(mixed $actor, string $ability, ?Model $record, ?ModelIdentifier $target, array $contexts, array $activeIds, bool &$cacheable, ?BatchReads $batch, ?ConnectionInterface $connection): ?Decision
     {
         $trace = new DecisionTrace;
 
@@ -132,7 +134,7 @@ final class PbacAuthorizer implements Authorizer
 
         $rolePermissionAllowed = $actor instanceof Model && ($batch !== null && $target !== null
             ? $this->rolePermissionQuery->grantsAllow($batch->grants($actor, $permission, $target, $activeIds), $actor, $permission, $record, $trace, $contexts)
-            : $this->rolePermissionQuery->actorHasPermission($actor, $permission, $record, trace: $trace, cacheable: $cacheable, effectiveContexts: $contexts));
+            : $this->rolePermissionQuery->actorHasPermission($actor, $permission, $record, trace: $trace, cacheable: $cacheable, effectiveContexts: $contexts, connection: $connection));
         $trace->add('role_permission_query', [
             'allowed' => $rolePermissionAllowed,
             'targeted' => $record !== null,
@@ -223,7 +225,7 @@ final class PbacAuthorizer implements Authorizer
     private function cacheKey(mixed $actor, string $ability, ?ModelIdentifier $target, array $contexts): string
     {
         $actorKey = $actor instanceof Model
-            ? $actor->getMorphClass().':'.ModelIdentifier::persistedKey($actor)
+            ? [$actor->getMorphClass(), (string) ModelIdentifier::persistedKey($actor)]
             : get_debug_type($actor);
 
         $payload = json_encode([
