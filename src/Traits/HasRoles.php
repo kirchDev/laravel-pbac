@@ -15,6 +15,7 @@ use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Models\RoleAssignment;
 use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
+use KirchDev\Pbac\Relations\RoleAssignmentRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
 
 /**
@@ -85,16 +86,21 @@ trait HasRoles
      */
     public function roles(): MorphToMany
     {
-        /** @var class-string<Role> $roleModel */
+        /** @var class-string<TRoleModel> $roleModel */
         $roleModel = config('pbac.models.role', Role::class);
         $table = config('pbac.table_names.model_has_roles', 'model_has_roles');
         $rolePivot = config('pbac.column_names.role_pivot_key') ?: 'role_id';
         $modelMorphKey = config('pbac.column_names.model_morph_key', 'model_id');
-        /** @var class-string<RoleAssignment> $roleAssignmentModel */
+        /** @var class-string<TRoleAssignmentModel> $roleAssignmentModel */
         $roleAssignmentModel = config('pbac.models.role_assignment', RoleAssignment::class);
 
-        return ModelIdentifier::relationParent($this)->morphToMany($roleModel, 'model', $table, $modelMorphKey, $rolePivot)
-            ->using($roleAssignmentModel)->withPivot('only_for_role_id');
+        $role = $this->newRelatedInstance($roleModel);
+        $relation = new RoleAssignmentRelation(
+            $role->newQuery(), ModelIdentifier::relationParent($this), 'model', $table,
+            $modelMorphKey, $rolePivot, $this->getKeyName(), $role->getKeyName(), __FUNCTION__,
+        );
+
+        return $relation->using($roleAssignmentModel)->withPivot('only_for_role_id');
     }
 
     /**

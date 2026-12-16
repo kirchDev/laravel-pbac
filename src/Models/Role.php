@@ -32,7 +32,15 @@ class Role extends Model
     protected static function booted(): void
     {
         static::saved(fn (): null => self::flushPbacDecisionCache());
-        static::deleted(fn (): null => self::flushPbacDecisionCache());
+    }
+
+    protected function fireModelEvent($event, $halt = true)
+    {
+        if ($event === 'deleted') {
+            self::flushPbacDecisionCache();
+        }
+
+        return parent::fireModelEvent($event, $halt);
     }
 
     /** @return array<string, mixed> */
