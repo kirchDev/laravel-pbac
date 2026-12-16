@@ -15,7 +15,9 @@ use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Models\RoleAssignment;
 use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
+use KirchDev\Pbac\Relations\RoleAssignmentRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use KirchDev\Pbac\Support\RoleAssignmentLock;
 
 /**
  * @template TRoleModel of Role = Role
@@ -56,7 +58,7 @@ trait HasRoles
                 }
             });
             $connection->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))
-                ->where('holder', self::assignmentLockKey($type, $id))->delete();
+                ->where('holder', RoleAssignmentLock::key($type, $id))->delete();
             $removedPolicies = $connection->table(config('pbac.table_names.policies', 'policies'))
                 ->where('context_type', $type)->where('context_id', (string) $id)->delete();
             if ($removedPolicies > 0) {
@@ -85,15 +87,21 @@ trait HasRoles
      */
     public function roles(): MorphToMany
     {
-        /** @var class-string<Role> $roleModel */
+        /** @var class-string<TRoleModel> $roleModel */
         $roleModel = config('pbac.models.role', Role::class);
         $table = config('pbac.table_names.model_has_roles', 'model_has_roles');
         $rolePivot = config('pbac.column_names.role_pivot_key') ?: 'role_id';
         $modelMorphKey = config('pbac.column_names.model_morph_key', 'model_id');
-        /** @var class-string<RoleAssignment> $roleAssignmentModel */
+        /** @var class-string<TRoleAssignmentModel> $roleAssignmentModel */
         $roleAssignmentModel = config('pbac.models.role_assignment', RoleAssignment::class);
 
-        return ModelIdentifier::relationParent($this)->morphToMany($roleModel, 'model', $table, $modelMorphKey, $rolePivot)
+        $role = $this->newRelatedInstance($roleModel);
+        $relation = new RoleAssignmentRelation(
+            $role->newQuery(), ModelIdentifier::relationParent($this), 'model', $table,
+            $modelMorphKey, $rolePivot, $this->getKeyName(), $role->getKeyName(), __FUNCTION__,
+        );
+
+        return $relation
             ->using($roleAssignmentModel)->withPivot('only_for_role_id');
     }
 
@@ -198,24 +206,13 @@ trait HasRoles
 
     private function withLockedRoleAssignments(callable $change): static
     {
-        $connection = $this->getConnection();
-        $connection->transaction(function () use ($connection, $change): void {
-            // Updating a PBAC-owned row versions the whole set, even when it was empty in an older snapshot.
-            $id = $this->getKeyForSaveQuery();
-            $connection->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))->upsert(
-                ['holder' => self::assignmentLockKey($this->getMorphClass(), $id)], ['holder'], ['holder']
-            );
-            $this->newModelQuery()->whereKey($id)->lockForUpdate()->firstOrFail([$this->getKeyName()]);
+        $this->getConnection()->transaction(function () use ($change): void {
+            RoleAssignmentLock::acquire($this, $this->getKeyForSaveQuery());
             $change();
         });
         $this->resetPbacDecisionCache();
 
         return $this;
-    }
-
-    private static function assignmentLockKey(string $type, mixed $id): string
-    {
-        return hash('sha256', $type."\0".(string) $id);
     }
 
     public function hasRole(Role|string|int $role, bool $global = false, ?Model $context = null): bool

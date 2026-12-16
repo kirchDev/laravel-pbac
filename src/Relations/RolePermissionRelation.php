@@ -20,6 +20,8 @@ use KirchDev\Pbac\Models\RolePermission;
  */
 class RolePermissionRelation extends BelongsToMany
 {
+    use LocksPivotReads;
+
     /**
      * @param  array<string, mixed>  $attributes
      * @return array<string, mixed>
@@ -41,7 +43,12 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     public function attach($ids, array $attributes = [], $touch = true): void
     {
-        $this->parent->getConnection()->transaction(fn () => $this->attachGrants($ids, $attributes, $touch));
+        $this->withLockedPivotReads(fn () => $this->attachGrants($ids, $attributes, $touch));
+    }
+
+    public function detach($ids = null, $touch = true): int
+    {
+        return $this->withLockedPivotReads(fn () => parent::detach($ids, $touch));
     }
 
     /** @param array<string, mixed> $attributes */
@@ -69,7 +76,7 @@ class RolePermissionRelation extends BelongsToMany
     {
         $this->assertUnfiltered();
 
-        return $this->parent->getConnection()->transaction(fn () => parent::sync($ids, $detaching));
+        return $this->withLockedPivotReads(fn () => parent::sync($ids, $detaching));
     }
 
     /** @return array<string, mixed> */
@@ -77,7 +84,7 @@ class RolePermissionRelation extends BelongsToMany
     {
         $this->assertUnfiltered();
 
-        return $this->parent->getConnection()->transaction(fn () => parent::toggle($ids, $touch));
+        return $this->withLockedPivotReads(fn () => parent::toggle($ids, $touch));
     }
 
     /** @param array<array-key, mixed> $values */
@@ -123,6 +130,12 @@ class RolePermissionRelation extends BelongsToMany
 
     /** @param array<string, mixed> $attributes */
     public function updateExistingPivot($id, array $attributes, $touch = true): int
+    {
+        return $this->withLockedPivotReads(fn () => $this->updateExistingGrant($id, $attributes, $touch));
+    }
+
+    /** @param array<string, mixed> $attributes */
+    private function updateExistingGrant(mixed $id, array $attributes, bool $touch): int
     {
         $rows = $this->newPivotStatementForId($id)->limit(2)->get();
         if ($rows->isEmpty()) {
