@@ -141,6 +141,25 @@ it('hands an unmanaged ability to the login gate only when no all-permissions po
     Exceptions::assertReportedCount(6);
 });
 
+it('defers a missing actor to the login gate for a draft outside surviving policy scopes', function () {
+    Exceptions::fake();
+    $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
+    $login->resolveActor = fn () => null;
+    $context = projectContext(1);
+    $draft = new Project;
+    config(['pbac.policies' => ['example' => ExampleAccessPolicy::class]]);
+    Pbac::policies()->save('example', 'users', allPermissions: true, context: $context);
+    Gate::define('native.create', fn (ActorLogin $user, Project $record) => $record === $draft);
+
+    expect($login->can('native.create', $draft))->toBeTrue();
+
+    Pbac::setContext($context);
+    expect(Gate::forUser($login)->inspect('native.create', $draft)->message())->toBe('pbac.actor_resolution_failed');
+
+    $context->delete();
+    expect($login->can('native.create', $draft))->toBeTrue();
+});
+
 it('passes the mapped model to access policies and inherited permission conditions', function () {
     $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
     $person = Team::create(['name' => 'Person']);
