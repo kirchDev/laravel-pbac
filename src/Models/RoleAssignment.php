@@ -6,6 +6,7 @@ namespace KirchDev\Pbac\Models;
 
 use Illuminate\Database\Eloquent\Relations\MorphPivot;
 use KirchDev\Pbac\Authorization\DecisionCache;
+use KirchDev\Pbac\Support\MorphKey;
 
 class RoleAssignment extends MorphPivot
 {
@@ -21,6 +22,25 @@ class RoleAssignment extends MorphPivot
     protected function getDeleteQuery()
     {
         return parent::getDeleteQuery()->where('only_for_role_id', $this->getRawOriginal('only_for_role_id'));
+    }
+
+    public function save(array $options = []): bool
+    {
+        $key = config('pbac.column_names.model_morph_key', 'model_id');
+        MorphKey::assertHolder($this->getAttributes()[$key] ?? null, $this->getConnection());
+        if ($this->exists) {
+            MorphKey::assertHolder($this->getRawOriginal($key), $this->getConnection());
+        }
+
+        return parent::save($options);
+    }
+
+    public function delete(): int
+    {
+        $key = config('pbac.column_names.model_morph_key', 'model_id');
+        MorphKey::assertHolder($this->getRawOriginal($key, $this->getAttribute($key)), $this->getConnection());
+
+        return parent::delete();
     }
 
     protected function setKeysForSelectQuery($query)
