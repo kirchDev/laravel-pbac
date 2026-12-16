@@ -73,6 +73,10 @@ configured fallback determines whether Laravel continues to its own gates and po
 So a policy that stops firing after installing PBAC usually means the ability now exists as a
 `Permission` row, and PBAC is answering it instead.
 
+When a Laravel policy delegates to PBAC, keep its outer ability out of the permissions table.
+Have the Laravel policy activate the record's own contexts with `Pbac::inContext()` and check
+a separate PBAC permission with the record as the target.
+
 ## Context-scoped checks
 
 ```php
