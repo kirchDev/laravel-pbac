@@ -122,6 +122,8 @@ abstract class RoleCommand extends Command
             return [];
         }
 
+        $relation->getQuery()->useWritePdo();
+
         return array_values($relation->get()->all());
     }
 
@@ -171,7 +173,7 @@ abstract class RoleCommand extends Command
 
         try {
             // The database can return equivalent spellings before an exact match.
-            return $model->newQuery()->where($column, $identifier)->cursor()
+            return $model->newQuery()->useWritePdo()->where($column, $identifier)->cursor()
                 ->filter(function (Model $candidate) use ($attribute, $identifier): bool {
                     $value = $candidate->getRawOriginal($attribute);
 
