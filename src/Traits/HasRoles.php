@@ -197,7 +197,7 @@ trait HasRoles
     {
         try {
             $scope = $this->assignmentContext($global, $context);
-            $keys = $this->resolveRoleKeys([$role], $scope);
+            $keys = $this->resolveRoleKeys([$role], $scope, useWritePdo: true);
         } catch (InvalidArgumentException|ModelNotFoundException) {
             return false;
         }
@@ -275,13 +275,16 @@ trait HasRoles
      * @param  iterable<Role|string|int>  $roles
      * @return list<int|string>
      */
-    private function resolveRoleKeys(iterable $roles, ?ModelIdentifier $scope): array
+    private function resolveRoleKeys(iterable $roles, ?ModelIdentifier $scope, bool $useWritePdo = false): array
     {
         $model = $this->roles()->getRelated();
         $keys = [];
         foreach ($roles as $role) {
             $query = $model->newQuery()->where('context_type', $scope?->type)
                 ->where('context_id', $scope === null ? null : (string) $scope->id);
+            if ($useWritePdo) {
+                $query->useWritePdo();
+            }
             if ($role instanceof Role || is_int($role)) {
                 $found = $query->whereKey($role instanceof Role ? ModelIdentifier::persistedKey($role) : $role)->firstOrFail();
             } else {
