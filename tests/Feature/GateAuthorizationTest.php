@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Schema;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\Project;
+use KirchDev\Pbac\Tests\Fixtures\Team;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
 it('does not ship direct model permission assignments', function () {
@@ -56,16 +57,17 @@ it('matches target specific role permission grants by model morph type and prima
     $projectE = Project::query()->create(['name' => 'Project E']);
     $projectR = Project::query()->create(['name' => 'Project R']);
     $projectA = Project::query()->create(['name' => 'Project A']);
+    $team = Team::create(['name' => 'Team']);
 
-    $member = Role::findOrCreate('member', projectContext(1));
-    $editor = Role::findOrCreate('editor_projects_e_and_r', projectContext(1));
+    $member = Role::findOrCreate('member', $team);
+    $editor = Role::findOrCreate('editor_projects_e_and_r', $team);
     $editor->givePermissionTo('projects.view', $projectE);
     $editor->givePermissionTo('projects.view', $projectR);
 
-    $user->assignRole($member, context: projectContext(1));
-    $user->assignRole($editor, context: projectContext(1));
+    $user->assignRole($member, context: $team);
+    $user->assignRole($editor, context: $team);
 
-    Pbac::setContext(projectContext(1));
+    Pbac::setContext($team);
 
     expect($user->can('projects.view', $projectE))->toBeTrue()
         ->and($user->can('projects.view', $projectR))->toBeTrue()
@@ -74,19 +76,19 @@ it('matches target specific role permission grants by model morph type and prima
         ->and($user->permissionNames())->toBe([]);
 });
 
-it('lets targetless grants apply broadly inside the active role context', function () {
+it('lets targetless grants apply to the active context and to records of other morph types', function () {
     $user = User::query()->create(['name' => 'User C', 'email' => 'c@example.com']);
-    $projectE = Project::query()->create(['name' => 'Project E']);
-    $projectR = Project::query()->create(['name' => 'Project R']);
+    $project = Project::query()->create(['name' => 'Project E']);
+    $team = Team::create(['name' => 'Team']);
 
-    $owner = Role::findOrCreate('owner', projectContext(1));
+    $owner = Role::findOrCreate('owner', $project);
     $owner->givePermissionTo('projects.view');
 
-    $user->assignRole($owner, context: projectContext(1));
-    Pbac::setContext(projectContext(1));
+    $user->assignRole($owner, context: $project);
+    Pbac::setContext($project);
 
-    expect($user->can('projects.view', $projectE))->toBeTrue()
-        ->and($user->can('projects.view', $projectR))->toBeTrue()
+    expect($user->can('projects.view', $project))->toBeTrue()
+        ->and($user->can('projects.view', $team))->toBeTrue()
         ->and($user->permissionNames())->toBe([
             'projects.view',
         ]);
