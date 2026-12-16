@@ -99,6 +99,16 @@ final class PbacManager implements Resettable
         return $this->contexts;
     }
 
+    /**
+     * @internal
+     *
+     * @return list<Model>
+     */
+    public function authorizationContexts(): array
+    {
+        return array_values(array_filter($this->contexts, static fn (Model $context): bool => $context->exists));
+    }
+
     /** @param Model|list<Model>|null $context */
     public function setContext(Model|array|null $context): void
     {
