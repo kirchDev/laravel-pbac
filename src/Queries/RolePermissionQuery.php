@@ -16,6 +16,7 @@ use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\MorphKey;
+use KirchDev\Pbac\Support\Target;
 use stdClass;
 use Throwable;
 
@@ -32,16 +33,16 @@ final class RolePermissionQuery
     }
 
     /** @param array<string, ModelIdentifier>|null $effectiveContexts */
-    public function actorHasPermission(Model $actor, Model $permission, Model|ModelIdentifier|null $target = null, bool $includeContext = true, ?DecisionTrace $trace = null, bool &$cacheable = true, ?array $effectiveContexts = null, ?Connection $connection = null): bool
+    public function actorHasPermission(Model $actor, Model $permission, Model|ModelIdentifier|null $target = null, bool $includeContext = true, ?DecisionTrace $trace = null, bool &$cacheable = true, ?array $effectiveContexts = null, ?Model $record = null, ?Connection $connection = null): bool
     {
         $permissionPivot = $this->permissionPivotKey();
-        $effectiveContexts ??= $includeContext ? ModelIdentifier::index($this->manager->currentContexts()) : [];
+        $effectiveContexts ??= $includeContext ? ModelIdentifier::index($this->manager->authorizationContexts()) : [];
         $connection ??= $this->connection();
         $query = $this->actorRolePermissionQuery($actor, $effectiveContexts, $connection)
             ->where("role_permissions.{$permissionPivot}", ModelIdentifier::persistedKey($permission));
 
-        $record = $target instanceof Model ? $target : null;
-        $this->whereTargetMatches($query, $target instanceof Model ? ModelIdentifier::fromModel($target) : $target, $connection);
+        $record ??= $target instanceof Model ? $target : null;
+        $this->whereTargetMatches($query, $target instanceof Model ? Target::identifier($target) : $target, $connection);
 
         $query->select('roles.id as role_id', 'roles.name as role', 'roles.context_type', 'roles.context_id', 'role_permissions.condition')
             ->orderBy('roles.id');
@@ -82,7 +83,7 @@ final class RolePermissionQuery
         try {
             $class = PermissionConditions::registeredClass($name);
 
-            return $class !== null && app($class)->allows($actor, $permission, $this->manager->currentContexts(), $record);
+            return $class !== null && app($class)->allows($actor, $permission, $this->manager->authorizationContexts(), $record);
         } catch (Throwable) {
             return false;
         }
@@ -98,7 +99,8 @@ final class RolePermissionQuery
         $targetMorphKey = $this->targetMorphKey();
 
         $connection = $this->connection();
-        $query = $this->actorRolePermissionQuery($actor, ModelIdentifier::index($this->manager->currentContexts()), $connection)
+        $contexts = rescue(fn () => ModelIdentifier::index($this->manager->authorizationContexts()), []);
+        $query = $this->actorRolePermissionQuery($actor, $contexts, $connection)
             ->join("{$tableNames['permissions']} as permissions", "role_permissions.{$permissionPivot}", '=', 'permissions.id')
             ->whereNull('role_permissions.condition')
             ->whereNull('role_permissions.target_type')
