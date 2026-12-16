@@ -189,6 +189,82 @@ it('dry-runs the migration without persisting anything', function () {
         ->and(DB::table('pbac_model_has_roles')->count())->toBe(0);
 });
 
+it('rejects all flat role name collisions across guards before writing', function (bool $commit) {
+    DB::table('roles')->insert([
+        ['id' => 1, 'name' => 'editor', 'guard_name' => 'web'],
+        ['id' => 2, 'name' => 'editor', 'guard_name' => 'api'],
+        ['id' => 3, 'name' => 'reader', 'guard_name' => 'web'],
+        ['id' => 4, 'name' => 'reader', 'guard_name' => 'internal'],
+    ]);
+    DB::table('permissions')->insert(['id' => 1, 'name' => 'posts.read', 'guard_name' => 'web']);
+    DB::table('pbac_roles')->insert(['name' => 'reader']);
+
+    expect(Artisan::call('pbac:migrate-from-spatie', ['--commit' => $commit]))->toBe(1)
+        ->and(Artisan::output())->toContain('editor (guards: api, web)', 'reader (guards: internal, web)', '--guard', '--guard-prefix', '--merge-guards')
+        ->and(DB::table('pbac_roles')->pluck('name')->all())->toBe(['reader'])
+        ->and(DB::table('pbac_permissions')->count())->toBe(0);
+})->with(['dry run' => [false], 'commit' => [true]]);
+
+it('checks flat guard collisions using the destination name collation', function () {
+    if (DB::getDriverName() !== 'sqlite') {
+        $this->markTestSkipped('This fixture uses SQLite NOCASE.');
+    }
+    Schema::table('pbac_roles', fn (Blueprint $table) => $table->string('name')->collation('NOCASE')->change());
+    DB::table('roles')->insert([
+        ['id' => 1, 'name' => 'editor', 'guard_name' => 'web'],
+        ['id' => 2, 'name' => 'EDITOR', 'guard_name' => 'api'],
+    ]);
+
+    expect(Artisan::call('pbac:migrate-from-spatie'))->toBe(1)
+        ->and(strtolower(Artisan::output()))->toContain('editor (guards: api, web)');
+});
+
+it('resolves flat guard collisions with the selected import option', function (array $options, array $expectedRoles) {
+    DB::table('roles')->insert([
+        ['id' => 1, 'name' => 'editor', 'guard_name' => 'web'],
+        ['id' => 2, 'name' => 'editor', 'guard_name' => 'api'],
+    ]);
+    DB::table('permissions')->insert([
+        ['id' => 1, 'name' => 'posts.update', 'guard_name' => 'web'],
+        ['id' => 2, 'name' => 'posts.read', 'guard_name' => 'api'],
+    ]);
+    DB::table('role_has_permissions')->insert([
+        ['role_id' => 1, 'permission_id' => 1],
+        ['role_id' => 2, 'permission_id' => 2],
+    ]);
+    DB::table('model_has_roles')->insert([
+        ['role_id' => 1, 'model_type' => 'user', 'model_id' => 10],
+        ['role_id' => 2, 'model_type' => 'user', 'model_id' => 20],
+    ]);
+
+    $options['--commit'] = true;
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+    $this->artisan('pbac:migrate-from-spatie', $options)->assertSuccessful();
+
+    expect(DB::table('pbac_roles')->orderBy('name')->pluck('name')->all())->toBe(array_keys($expectedRoles));
+    foreach ($expectedRoles as $name => [$permissions, $holders]) {
+        $roleId = DB::table('pbac_roles')->where('name', $name)->value('id');
+        expect(DB::table('pbac_role_has_permissions')->where('role_id', $roleId)
+            ->join('pbac_permissions', 'pbac_permissions.id', '=', 'permission_id')->orderBy('name')->pluck('name')->all())->toBe($permissions)
+            ->and(DB::table('pbac_model_has_roles')->where('role_id', $roleId)->orderBy('model_id')->pluck('model_id')->all())->toBe($holders);
+    }
+})->with([
+    'single guard' => [['--guard' => 'api'], ['editor' => [['posts.read'], [20]]]],
+    'prefix guards' => [['--guard-prefix' => true], ['api:editor' => [['api:posts.read'], [20]], 'web:editor' => [['web:posts.update'], [10]]]],
+    'explicit merge' => [['--merge-guards' => true], ['editor' => [['posts.read', 'posts.update'], [10, 20]]]],
+]);
+
+it('still rejects duplicate global roles in a team import with merge guards enabled', function () {
+    DB::table('roles')->insert([
+        ['id' => 1, 'name' => 'editor', 'guard_name' => 'web'],
+        ['id' => 2, 'name' => 'editor', 'guard_name' => 'api'],
+    ]);
+
+    $this->artisan('pbac:migrate-from-spatie', ['--with-teams' => true, '--team-model' => Project::class, '--merge-guards' => true])
+        ->expectsOutputToContain('Conflicting roles: editor')
+        ->assertFailed();
+});
+
 it('migrates permissions, roles, grants, and assignments when --commit is set', function () {
     seedSpatieFixture();
 

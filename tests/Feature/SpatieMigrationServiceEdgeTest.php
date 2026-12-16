@@ -159,3 +159,24 @@ it('skips a collapse row when the source permission is missing', function () {
 
     expect($result['stats']['direct_permissions'])->toBe(0);
 });
+
+it('rejects source holder keys that do not fit the destination pivot', function (bool $commit, bool $collapse): void {
+    DB::table('roles')->insert(['id' => 1, 'name' => 'reader', 'guard_name' => 'web']);
+    DB::table('permissions')->insert(['id' => 1, 'name' => 'records.read', 'guard_name' => 'web']);
+    $table = $collapse ? 'model_has_permissions' : 'model_has_roles';
+    $pivot = $collapse ? 'permission_id' : 'role_id';
+    Schema::table($table, function (Blueprint $table): void {
+        $table->string('model_id')->change();
+    });
+    DB::table($table)->insert([$pivot => 1, 'model_type' => 'App\\Models\\User', 'model_id' => 'external-holder']);
+
+    $result = (new SpatieMigrationService(DB::connection(), edgeOptions([
+        'commit' => $commit,
+        'collapseDirectPermissions' => $collapse,
+    ])))->run();
+
+    expect($result['error'])->toContain("PBAC holder key 'external-holder'", $table)
+        ->and($result['committed'])->toBeFalse()
+        ->and(DB::table('pbac_roles')->count())->toBe(0)
+        ->and(DB::table('pbac_permissions')->count())->toBe(0);
+})->with([false, true])->with([false, true]);

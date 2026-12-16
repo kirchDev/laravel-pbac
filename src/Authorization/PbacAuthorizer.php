@@ -67,6 +67,14 @@ final class PbacAuthorizer implements Authorizer
         }
 
         $effectiveContexts = $recordContexts === null ? $activeIds : array_intersect_key($activeIds, $recordContexts);
+        if ($recordContexts === null && $target !== null) {
+            $effectiveContexts = array_filter(
+                $activeIds,
+                static fn (ModelIdentifier $context): bool => $context->type !== $target->type
+                    || (string) $context->id === (string) $target->id,
+            );
+        }
+
         try {
             if ($batch === null) {
                 $policy = $this->policies->inspect($actor, $ability, $arguments, $contexts, $target, $record, $activeIds, $recordContexts);
