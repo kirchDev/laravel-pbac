@@ -11,6 +11,7 @@ use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\ContextOwnedProject;
 use KirchDev\Pbac\Tests\Fixtures\ExampleAccessPolicy;
+use KirchDev\Pbac\Tests\Fixtures\Team;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
 it('denies managed abilities for holders outside the PBAC connection', function () {
@@ -106,7 +107,7 @@ it('allows targets and contexts on another connection in single and batched chec
 it('writes and removes grants and assignments for targets and contexts on another connection', function () {
     config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
     $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
-    $context = projectContext(1)->setConnection('other');
+    $context = Team::create(['name' => 'Readers'])->setConnection('other');
     $target = projectContext(2)->setConnection('other');
     $role = Role::findOrCreate('reader', $context)->givePermissionTo('records.read', $target);
 

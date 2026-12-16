@@ -8,6 +8,9 @@ use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Support\PbacConnection;
@@ -44,8 +47,11 @@ abstract class RoleCommand extends Command
         }
         if (is_string($type) && is_string($id)) {
             $class = Relation::getMorphedModel($type) ?? $type;
-            $contextModel = is_subclass_of($class, Model::class) ? new $class : null;
-            if ($contextModel === null || ! ($context = $contextModel->newQuery()->find($id))) {
+            if (is_subclass_of($class, Model::class)) {
+                $model = new $class;
+                $context = $this->exactMatches($model, $model->getKeyName(), $id)->first();
+            }
+            if ($context === null) {
                 $this->components->error("Context [{$type}:{$id}] could not be found.");
 
                 return self::FAILURE;
@@ -117,6 +123,8 @@ abstract class RoleCommand extends Command
             return [];
         }
 
+        $relation->getQuery()->useWritePdo();
+
         return array_values($relation->get()->all());
     }
 
@@ -145,9 +153,7 @@ abstract class RoleCommand extends Command
         $column = $this->option('column');
         $column = is_string($column) && $column !== '' ? $column : $instance->getKeyName();
 
-        // Two matches are refused rather than silently resolved to the first row:
-        // granting a role to the wrong record is not something a rerun undoes.
-        $matches = $instance->newQuery()->where($column, $identifier)->limit(2)->get();
+        $matches = $this->exactMatches($instance, $column, $identifier);
 
         if ($matches->count() > 1) {
             $this->components->error("Identifier [{$identifier}] is ambiguous on column [{$column}] of [{$class}]. Narrow it down.");
@@ -164,6 +170,32 @@ abstract class RoleCommand extends Command
         }
 
         return $target;
+    }
+
+    /** @return Collection<int, Model> */
+    private function exactMatches(Model $model, string $column, string $identifier): Collection
+    {
+        $attribute = Str::afterLast($column, '.');
+
+        try {
+            // The database can return equivalent spellings before an exact match.
+            return $model->newQuery()->useWritePdo()->where($column, $identifier)->cursor()
+                ->filter(function (Model $candidate) use ($attribute, $identifier): bool {
+                    $value = $candidate->getRawOriginal($attribute);
+
+                    return is_scalar($value) && (string) $value === $identifier;
+                })
+                ->take(2)
+                ->values()
+                ->collect();
+        } catch (QueryException $exception) {
+            // Strict drivers can reject a value before returning candidates.
+            if (! str_starts_with((string) $exception->getCode(), '22')) {
+                throw $exception;
+            }
+
+            return collect();
+        }
     }
 
     /**

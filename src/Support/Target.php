@@ -9,6 +9,11 @@ use KirchDev\Pbac\Contracts\HasPbacContext;
 
 final class Target
 {
+    public static function identifier(?Model $model): ?ModelIdentifier
+    {
+        return $model !== null && $model->exists ? ModelIdentifier::fromModel($model) : null;
+    }
+
     /**
      * @param  array<int|string, mixed>  $arguments
      */

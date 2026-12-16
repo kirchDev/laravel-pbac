@@ -6,10 +6,12 @@ namespace KirchDev\Pbac\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\UniqueConstraintViolationException;
 use KirchDev\Pbac\Authorization\PermissionResolver;
 use KirchDev\Pbac\Relations\RolePermissionRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\PbacConnection;
+use KirchDev\Pbac\Support\PermissionName;
 
 /**
  * @template TRoleModel of Role = Role
@@ -72,21 +74,21 @@ class Permission extends Model
 
     public static function findOrCreate(string $name): static
     {
-        /** @var static $permission */
-        $permission = static::query()->firstOrCreate([
-            'name' => $name,
-        ]);
+        $query = static::query();
+        $permission = PermissionName::find(clone $query, $name);
+        if ($permission !== null) {
+            return $permission;
+        }
 
-        return $permission;
+        try {
+            return $query->withSavepointIfNeeded(fn () => $query->create(['name' => $name]));
+        } catch (UniqueConstraintViolationException $exception) {
+            return PermissionName::find($query->useWritePdo(), $name) ?? throw $exception;
+        }
     }
 
     public static function findByName(string $name): static
     {
-        /** @var static $permission */
-        $permission = static::query()
-            ->where('name', $name)
-            ->firstOrFail();
-
-        return $permission;
+        return PermissionName::findOrFail(static::query(), $name);
     }
 }

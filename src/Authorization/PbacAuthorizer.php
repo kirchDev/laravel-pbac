@@ -53,26 +53,29 @@ final class PbacAuthorizer implements Authorizer
     /** @param array<int|string, mixed> $arguments */
     private function inspectRecord(mixed $actor, string $ability, array $arguments, ?Model $record, ?BatchReads $batch = null): ?Decision
     {
-        $contexts = $this->manager->currentContexts();
+        $contexts = $this->manager->authorizationContexts();
         if (($actor instanceof Model && ! PbacConnection::matches($actor))
             || ! PbacConnection::storageMatches()) {
             return $this->publishDecision($actor, $ability, $this->connectionMismatch($actor, $ability, $arguments, $contexts, $batch));
         }
 
-        $target = $record === null ? null : ModelIdentifier::fromModel($record);
+        $target = Target::identifier($record);
         try {
             $activeIds = ModelIdentifier::index($contexts);
-        } catch (Throwable) {
-            return $this->publishDecision($actor, $ability, $this->policyLoadFailure());
-        }
-
-        try {
-            $ownedContexts = Target::contexts($record);
-            $recordContexts = $ownedContexts === null ? null : ModelIdentifier::index($ownedContexts);
+            $recordContexts = Target::contextIdentifiers($record);
         } catch (Throwable $failure) {
             return $this->publishDecision($actor, $ability, $this->contextResolutionFailure($actor, $ability, $failure, $batch));
         }
+
         $effectiveContexts = $recordContexts === null ? $activeIds : array_intersect_key($activeIds, $recordContexts);
+        if ($recordContexts === null && $target !== null) {
+            $effectiveContexts = array_filter(
+                $activeIds,
+                static fn (ModelIdentifier $context): bool => $context->type !== $target->type
+                    || (string) $context->id === (string) $target->id,
+            );
+        }
+
         try {
             if ($batch === null) {
                 $policy = $this->policies->inspect($actor, $ability, $arguments, $contexts, $target, $record, $activeIds, $recordContexts);
@@ -136,12 +139,12 @@ final class PbacAuthorizer implements Authorizer
                 : Decision::deny('pbac.permission_not_found', $trace);
         }
 
-        $rolePermissionAllowed = $actor instanceof Model && ($batch !== null && $target !== null
+        $rolePermissionAllowed = $actor instanceof Model && ($batch !== null
             ? $this->rolePermissionQuery->grantsAllow($batch->grants($actor, $permission, $target, $activeIds), $actor, $permission, $record, $trace, $contexts)
-            : $this->rolePermissionQuery->actorHasPermission($actor, $permission, $record, trace: $trace, cacheable: $cacheable, effectiveContexts: $contexts));
+            : $this->rolePermissionQuery->actorHasPermission($actor, $permission, $target, trace: $trace, cacheable: $cacheable, effectiveContexts: $contexts, record: $record));
         $trace->add('role_permission_query', [
             'allowed' => $rolePermissionAllowed,
-            'targeted' => $record !== null,
+            'targeted' => $target !== null,
         ]);
 
         if ($rolePermissionAllowed) {
@@ -239,7 +242,7 @@ final class PbacAuthorizer implements Authorizer
             'actor' => $actor instanceof Model
                 ? $actor->getMorphClass().':'.ModelIdentifier::persistedKey($actor)
                 : get_debug_type($actor),
-            'contexts' => rescue(fn () => array_values(ModelIdentifier::index($this->manager->currentContexts())), report: false),
+            'contexts' => rescue(fn () => array_values(ModelIdentifier::index($this->manager->authorizationContexts())), report: false),
             'trace' => $decision->trace()->visible(),
         ]);
     }

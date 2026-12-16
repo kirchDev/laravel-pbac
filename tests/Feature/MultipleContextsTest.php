@@ -16,6 +16,57 @@ use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\Team;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
+it('skips a permanently deleted context restored by inContext', function () {
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $deleted = projectContext(1);
+    $surviving = Team::create(['name' => 'Team']);
+    $user->assignRole(Role::findOrCreate('reader', $deleted)->givePermissionTo('deleted'), context: $deleted);
+    $user->assignRole(Role::findOrCreate('reader', $surviving)->givePermissionTo('surviving'), context: $surviving);
+    $user->assignRole(Role::findOrCreate('reader')->givePermissionTo('global'), global: true);
+    Gate::define('native', fn (User $user) => true);
+    Pbac::setContext([$deleted, $surviving]);
+
+    expect($user->can('deleted'))->toBeTrue();
+    Pbac::inContext($surviving, fn () => $deleted->delete());
+
+    expect($user->can('native'))->toBeTrue()
+        ->and($user->can('deleted'))->toBeFalse()
+        ->and($user->can('surviving'))->toBeTrue()
+        ->and($user->can('global'))->toBeTrue()
+        ->and($user->permissionNames())->toBe(['global', 'surviving'])
+        ->and(Pbac::inspectMany($user, 'surviving', collect([new Project]))->first()?->allowed())->toBeTrue()
+        ->and(Pbac::currentContexts())->toContain($deleted);
+});
+
+it('reports an active context identity failure and retries even after a cached grant', function () {
+    $exceptions = Exceptions::fake();
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $team = Team::create(['name' => 'Team']);
+    $attributes = $team->getAttributes();
+    $user->assignRole(Role::findOrCreate('reader')->givePermissionTo('read'), global: true);
+    Gate::define('native', fn (User $user) => true);
+    Pbac::setContext($team);
+    expect($user->can('read'))->toBeTrue();
+
+    $team->setRawAttributes(['name' => 'Team'], sync: true);
+
+    expect(Gate::forUser($user)->inspect('read')->message())->toBe('pbac.context_resolution_failed')
+        ->and(Pbac::lastDecision()?->trace()->visible())->toBe([
+            ['step' => 'context_resolution_failed', 'context' => []],
+        ])
+        ->and($user->can('native'))->toBeTrue()
+        ->and(Pbac::inspectMany($user, 'read', collect([new Project]))->first()?->reason())->toBe('pbac.context_resolution_failed')
+        ->and($user->permissionNames())->toBe(['read']);
+    $exceptions->assertReportedCount(4);
+
+    config(['pbac.policies' => ['reader' => ExampleAccessPolicy::class]]);
+    Pbac::policies()->save('reader', 'users', allPermissions: true);
+    expect(Gate::forUser($user)->inspect('native')->message())->toBe('pbac.context_resolution_failed');
+
+    $team->setRawAttributes($attributes, sync: true);
+    expect($user->can('read'))->toBeTrue();
+});
+
 it('checks roles from any active context and keeps global grants available', function () {
     $user = User::create(['name' => 'Editor', 'email' => 'editor@example.test']);
     $team = Team::create(['name' => 'Team']);
@@ -28,6 +79,40 @@ it('checks roles from any active context and keeps global grants available', fun
         ->and(Pbac::inContext([$team, $workspace], fn () => $user->can('projects.update')))->toBeTrue()
         ->and(Pbac::inContext([$other, $team], fn () => $user->can('projects.view')))->toBeTrue()
         ->and($user->can('projects.view'))->toBeTrue();
+});
+
+it('evaluates a same-type role condition only for its own context record', function () {
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $team = Team::create(['name' => 'Team']);
+    $other = Team::create(['name' => 'Other team']);
+    $condition = new class implements PermissionCondition
+    {
+        /** @var list<Model> */
+        public array $records = [];
+
+        public function allows(Model $user, Model $permission, array $contexts, Model $record): bool
+        {
+            $this->records[] = $record;
+
+            return false;
+        }
+    };
+    config(['pbac.conditions' => ['record-check' => $condition::class]]);
+    app()->instance($condition::class, $condition);
+    $role = Role::findOrCreate('reader', $team)->givePermissionTo('read', when: 'record-check');
+    $user->assignRole($role, context: $team);
+
+    Pbac::inContext($team, function () use ($user, $team, $other, $condition): void {
+        $user->can('read', $team);
+        $user->can('read', $other);
+        expect($condition->records)->toBe([$team]);
+
+        $condition->records = [];
+        $decisions = Pbac::inspectMany($user, 'read', collect([$team, $other]));
+
+        expect($condition->records)->toBe([$team])
+            ->and($decisions->last()?->reason())->toBe('pbac.no_matching_role_permission');
+    });
 });
 
 it('limits scoped role grants to the intersection of active and record contexts', function () {

@@ -6,11 +6,13 @@ namespace KirchDev\Pbac\Relations;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use KirchDev\Pbac\Models\RolePermission;
+use KirchDev\Pbac\Relations\Concerns\ValidatesMorphKeys;
+use KirchDev\Pbac\Support\MorphKey;
 use KirchDev\Pbac\Support\PbacConnection;
+use RuntimeException;
 
 /**
  * @template TRelated of Model
@@ -21,6 +23,11 @@ use KirchDev\Pbac\Support\PbacConnection;
  */
 class RolePermissionRelation extends BelongsToMany
 {
+    use RejectsOrPivotWrites;
+
+    /** @use ValidatesMorphKeys<TRelated, TGrant> */
+    use ValidatesMorphKeys;
+
     /**
      * @param  array<string, mixed>  $attributes
      * @return array<string, mixed>
@@ -42,18 +49,26 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     public function attach($ids, array $attributes = [], $touch = true): void
     {
-        PbacConnection::assertModelArguments($ids);
-
-        $this->parent->getConnection()->transaction(fn () => $this->attachGrants($ids, $attributes, $touch));
+        $this->assertNoOrPivotFilters();
+        $this->assertValidMorphFilter('target');
+        $records = $this->formatAttachRecords($this->parseIds($ids), $attributes);
+        $this->parent->getConnection()->transaction(fn () => $this->saveGrants($records, $touch));
     }
 
     /** @param array<string, mixed> $attributes */
     private function attachGrants(mixed $ids, array $attributes, bool $touch): bool
     {
+        return $this->saveGrants($this->formatAttachRecords($this->parseIds($ids), $attributes), $touch);
+    }
+
+    /** @param array<array-key, mixed> $records */
+    private function saveGrants(array $records, bool $touch): bool
+    {
         $created = false;
-        foreach ($this->formatAttachRecords($this->parseIds($ids), $attributes) as $record) {
+        foreach ($records as $record) {
+            /** @var TGrant $grant */
             $grant = $this->newPivot($record);
-            $grant->save();
+            $this->saveGrant($grant);
             $created = $created || $grant->wasRecentlyCreated;
         }
 
@@ -70,17 +85,74 @@ class RolePermissionRelation extends BelongsToMany
      */
     public function sync($ids, $detaching = true): array
     {
-        $this->assertUnfiltered();
-        PbacConnection::assertModelArguments($ids);
+        $this->validateRecords($ids);
 
-        return $this->parent->getConnection()->transaction(fn () => parent::sync($ids, $detaching));
+        return $this->parent->getConnection()->transaction(function () use ($ids, $detaching): array {
+            $records = $this->formatRecordsList($this->parseIds($ids));
+            if ($records === [] && ! $detaching) {
+                return ['attached' => [], 'detached' => [], 'updated' => []];
+            }
+
+            /** @var Collection<int, TGrant> $pivots */
+            $pivots = $this->getCurrentlyAttachedPivots();
+            $grants = $pivots->groupBy($this->relatedPivotKey);
+            $current = $grants->keys()->all();
+            $detach = $detaching ? array_values(array_diff($current, array_keys($records))) : [];
+            $writes = $this->syncWrites($records, $grants);
+
+            if ($detach !== []) {
+                $this->detach($detach, false);
+            }
+
+            $changes = $this->attachNew($writes, $current, false);
+            $changes = ['attached' => $changes['attached'], 'detached' => $this->castKeys($detach), 'updated' => $changes['updated']];
+            if ($changes['attached'] !== [] || $changes['detached'] !== [] || $changes['updated'] !== []) {
+                $this->touchIfTouching();
+            }
+
+            return $changes;
+        });
+    }
+
+    /**
+     * @param  array<array-key, array<string, mixed>>  $records
+     * @param  Collection<array-key, Collection<int, TGrant>>  $grants
+     * @return array<array-key, array<string, mixed>>
+     */
+    private function syncWrites(array $records, Collection $grants): array
+    {
+        $targetKey = config('pbac.column_names.target_morph_key', 'target_id');
+        foreach ($records as $id => $attributes) {
+            if (array_key_exists('target_type', $attributes)) {
+                if (($attributes['target_type'] === null) !== (($attributes[$targetKey] ?? null) === null)) {
+                    throw new InvalidArgumentException('Sync requires both target columns to be set for a targeted grant.');
+                }
+
+                continue;
+            }
+            if (array_key_exists($targetKey, $attributes)) {
+                throw new InvalidArgumentException('Sync requires target_type when a target ID is supplied.');
+            }
+
+            $existing = $grants->get($id);
+            if ($existing === null || $existing->contains(fn (RolePermission $grant): bool => $grant->getAttribute('target_type') === null
+                && $grant->getAttribute($targetKey) === null)) {
+                continue;
+            }
+            if ($attributes !== []) {
+                throw new InvalidArgumentException('Specify the target of the grant to sync, or set target_type to null for an untargeted grant.');
+            }
+
+            unset($records[$id]);
+        }
+
+        return $records;
     }
 
     /** @return array<string, mixed> */
     public function toggle($ids, $touch = true): array
     {
-        $this->assertUnfiltered();
-        PbacConnection::assertModelArguments($ids);
+        $this->validateRecords($ids);
 
         return $this->parent->getConnection()->transaction(fn () => parent::toggle($ids, $touch));
     }
@@ -100,15 +172,49 @@ class RolePermissionRelation extends BelongsToMany
         return parent::parseId($value);
     }
 
-    /** @param array<array-key, mixed> $values */
-    public function wherePivotBetween($column, array $values, $boolean = 'and', $not = false): static
+    private function validateRecords(mixed $ids): void
     {
-        $column = $this->qualifyPivotColumn($column);
-        // Early Laravel 13 versions apply range filters only to reads, leaving pivot writes unscoped.
-        $this->pivotWheres[] = [static fn (Builder $query) => $query->whereBetween($column, $values, 'and', $not), null, null, $boolean];
-        $this->query->whereBetween($column, $values, $boolean, $not);
+        $this->assertNoOrPivotFilters();
+        $this->assertValidMorphFilter('target');
+        $this->assertUnfiltered();
+        foreach ($this->formatRecordsList($this->parseIds($ids)) as $attributes) {
+            $this->assertTargetAttribute($attributes);
+        }
+    }
 
-        return $this;
+    protected function morphKeyColumn(): string
+    {
+        return config('pbac.column_names.target_morph_key', 'target_id');
+    }
+
+    protected function fitsMorphFilter(mixed $value): bool
+    {
+        return MorphKey::fitsTarget($value, $this->parent->getConnection());
+    }
+
+    /** @param array<string, mixed> $attributes */
+    private function assertTargetAttribute(array $attributes): void
+    {
+        $key = $attributes[$this->morphKeyColumn()] ?? null;
+        if ($key !== null) {
+            MorphKey::assertTarget($key, $this->parent->getConnection());
+        }
+    }
+
+    /** @param array<string, mixed> $attributes */
+    protected function validateMorphWrite(array $attributes): void
+    {
+        $this->assertNoOrPivotFilters();
+        $this->assertValidMorphFilter('target');
+        $this->assertTargetAttribute($attributes);
+    }
+
+    public function detach($ids = null, $touch = true)
+    {
+        $this->assertNoOrPivotFilters();
+        $this->assertValidMorphFilter('target');
+
+        return parent::detach($ids, $touch);
     }
 
     private function assertUnfiltered(): void
@@ -144,6 +250,9 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     public function updateExistingPivot($id, array $attributes, $touch = true): int
     {
+        $this->assertNoOrPivotFilters();
+        $this->assertValidMorphFilter('target');
+        $this->assertTargetAttribute($attributes);
         $rows = $this->newPivotStatementForId($id)->limit(2)->get();
         if ($rows->isEmpty()) {
             return 0;
@@ -161,7 +270,11 @@ class RolePermissionRelation extends BelongsToMany
     {
         /** @var TGrant $grant */
         $grant = $this->newExistingPivot((array) $row);
-        if (! $grant->fillGrantAttributes($attributes)->isDirty() || ! $grant->save() || ! $grant->wasChanged()) {
+        if (! $grant->fillGrantAttributes($attributes)->isDirty()) {
+            return 0;
+        }
+        $this->saveGrant($grant);
+        if (! $grant->wasChanged()) {
             return 0;
         }
 
@@ -170,6 +283,13 @@ class RolePermissionRelation extends BelongsToMany
         }
 
         return 1;
+    }
+
+    private function saveGrant(RolePermission $grant): void
+    {
+        if (! $grant->save()) {
+            throw new RuntimeException('Permission grant save was cancelled.');
+        }
     }
 
     /** @param array<string, mixed> $attributes */

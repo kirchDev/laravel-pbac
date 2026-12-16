@@ -10,6 +10,7 @@ use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Support\DatabaseTransactions;
 use KirchDev\Pbac\Support\PbacConnection;
+use KirchDev\Pbac\Support\PermissionName;
 use WeakMap;
 
 /**
@@ -45,7 +46,7 @@ final class PermissionResolver implements Resettable
             return $this->resolved[$connection][$ability];
         }
 
-        $permission = $query->useWritePdo()->where('name', $ability)->first();
+        $permission = PermissionName::find($query->useWritePdo(), $ability);
 
         if ($cacheable) {
             $this->resolved[$connection] ??= [];
