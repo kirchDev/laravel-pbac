@@ -6,9 +6,11 @@ namespace KirchDev\Pbac\Authorization;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use KirchDev\Pbac\Contracts\HasPbacActor;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use KirchDev\Pbac\Support\Target;
 use stdClass;
 use Throwable;
 
@@ -56,23 +58,10 @@ final readonly class PolicyEvaluator
     public function evaluate(array $entries, bool $hasPermission, mixed $user, string $ability, array $arguments, array $contexts, ?ModelIdentifier $recordId, ?Model $record, array $activeIds, ?array $recordContexts): ?Decision
     {
         $allowed = null;
-        $recordKey = $recordId?->key();
         foreach ($entries as $entry) {
-            $global = $entry->context_type === null && $entry->context_id === null;
-            $allowsInContext = $global;
-            if (! $global) {
-                if ($entry->context_type === null || $entry->context_id === null) {
-                    continue;
-                }
-                $scope = ModelIdentifier::keyFor($entry->context_type, (string) $entry->context_id);
-                $active = isset($activeIds[$scope]);
-                $owned = isset($recordContexts[$scope]);
-                if (! $active && ! $owned && $scope !== $recordKey) {
-                    continue;
-                }
-                $allowsInContext = $active && ($recordContexts !== null
-                    ? $owned
-                    : $recordId === null || $recordId->type !== $entry->context_type || $scope === $recordKey);
+            $allowsInContext = $this->scopeAllows($entry, $recordId, $activeIds, $recordContexts);
+            if ($allowsInContext === null) {
+                continue;
             }
 
             try {
@@ -109,6 +98,39 @@ final readonly class PolicyEvaluator
         return false;
     }
 
+    /**
+     * An applicable all-permissions policy could deny an unknown ability.
+     *
+     * @param  array<int|string, mixed>  $arguments
+     * @param  list<Model>  $contexts
+     */
+    public function canDenyUnknownAbilityForUser(HasPbacActor $login, array $arguments, array $contexts): bool
+    {
+        $activeIds = $recordId = $recordContexts = null;
+        foreach ($this->store->enabledEntries() as $entry) {
+            if (! $entry->all_permissions || ! $this->appliesToActor($entry, $login)) {
+                continue;
+            }
+            if ($entry->context_type === null && $entry->context_id === null) {
+                return true;
+            }
+            if ($entry->context_type === null || $entry->context_id === null) {
+                continue;
+            }
+            if ($activeIds === null) {
+                $activeIds = ModelIdentifier::index($contexts);
+                $record = Target::modelFromArguments($arguments);
+                $recordId = $record === null ? null : ModelIdentifier::fromModel($record);
+                $recordContexts = Target::contextIdentifiers($record);
+            }
+            if ($this->scopeAllows($entry, $recordId, $activeIds, $recordContexts) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function appliesToActor(stdClass $entry, mixed $actor): bool
     {
         return $entry->applies_to === 'all' || $entry->applies_to === ($actor === null ? 'guests' : 'users');
@@ -128,6 +150,35 @@ final readonly class PolicyEvaluator
     {
         return array_filter($entries, fn (stdClass $entry): bool => $this->appliesToActor($entry, $user)
             && ($entry->all_permissions || ($permissionId !== null && isset($entry->permissions[$permissionId]))));
+    }
+
+    /**
+     * Null means outside the policy's scope. False means only a denial can apply.
+     *
+     * @param  array<string, ModelIdentifier>  $activeIds
+     * @param  array<string, ModelIdentifier>|null  $recordContexts
+     */
+    private function scopeAllows(stdClass $entry, ?ModelIdentifier $recordId, array $activeIds, ?array $recordContexts): ?bool
+    {
+        if ($entry->context_type === null && $entry->context_id === null) {
+            return true;
+        }
+        if ($entry->context_type === null || $entry->context_id === null) {
+            return null;
+        }
+
+        $scope = ModelIdentifier::keyFor($entry->context_type, (string) $entry->context_id);
+        $active = isset($activeIds[$scope]);
+        $owned = isset($recordContexts[$scope]);
+        $recordMatches = $recordId !== null && $entry->context_type === $recordId->type
+            && (string) $entry->context_id === (string) $recordId->id;
+        if (! $active && ! $owned && ! $recordMatches) {
+            return null;
+        }
+
+        return $active && ($recordContexts !== null
+            ? $owned
+            : $recordId === null || $recordId->type !== $entry->context_type || $recordMatches);
     }
 
     private function trace(string $step, stdClass $entry): DecisionTrace

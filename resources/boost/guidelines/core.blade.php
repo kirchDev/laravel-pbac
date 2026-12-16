@@ -18,6 +18,10 @@ native `Gate` integration and a request-scoped decision cache. Everything is con
 - Check through Laravel: `$user->can('posts.update')`, `Gate::allows(...)`, `Gate::inspect(...)`.
   PBAC answers via a `Gate::before` hook. Never read `model_has_roles` / `role_has_permissions`
   directly to decide access. Use `permissionNames()` to report role grants.
+- A login can implement `KirchDev\Pbac\Contracts\HasPbacActor` and return a persisted Eloquent
+  model from `pbacActor()`. PBAC resolves it once per Gate check and uses it for roles,
+  policies and conditions. Native Laravel checks keep the login user. Resolution failures
+  are reported to Laravel and appear as `pbac.actor_resolution_failed` when PBAC must decide.
 - Registered access policies run on every check, including for guests. A denial takes priority over
   any policy allowance or role grant, including denials scoped to a context that is only active
   or only named by the record. For an ability without a `Permission` row, only denials from

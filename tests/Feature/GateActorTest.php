@@ -1,0 +1,187 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
+use KirchDev\Pbac\Contracts\Authorizer;
+use KirchDev\Pbac\Contracts\HasPbacActor;
+use KirchDev\Pbac\Contracts\HasPbacContext;
+use KirchDev\Pbac\Contracts\PermissionCondition;
+use KirchDev\Pbac\Facades\Pbac;
+use KirchDev\Pbac\Models\Role;
+use KirchDev\Pbac\Tests\Fixtures\ContextOwnedProject;
+use KirchDev\Pbac\Tests\Fixtures\ExampleAccessPolicy;
+use KirchDev\Pbac\Tests\Fixtures\Project;
+use KirchDev\Pbac\Tests\Fixtures\Team;
+use KirchDev\Pbac\Traits\HasRoles;
+
+final class ActorLogin extends Authenticatable implements HasPbacActor
+{
+    use HasRoles;
+
+    public $timestamps = false;
+
+    protected $table = 'users';
+
+    protected $fillable = ['name', 'email'];
+
+    public Closure $resolveActor;
+
+    public function pbacActor(): Model
+    {
+        return ($this->resolveActor)();
+    }
+}
+
+final class ActorProjectCondition implements PermissionCondition
+{
+    public function allows(Model $user, Model $permission, array $contexts, Model $record): bool
+    {
+        return $user instanceof Team && $user->getAttribute('name') === $record->getAttribute('name');
+    }
+}
+
+it('uses the mapped actor for Gate and the login for direct authorizer and role calls', function () {
+    $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
+    $person = Team::create(['name' => 'Person']);
+    $other = Team::create(['name' => 'Other person']);
+    $actorRole = Role::findOrCreate('reader')->givePermissionTo('people.read');
+    $loginRole = Role::findOrCreate('login')->givePermissionTo('login.use');
+    $person->assignRole($actorRole, global: true);
+    $login->assignRole($loginRole, global: true);
+    $login->resolveActor = fn () => $person;
+
+    config(['pbac.trace.log.enabled' => true, 'pbac.trace.log.on' => 'all']);
+    Log::spy();
+    expect($login->can('people.read'))->toBeTrue();
+    Log::shouldHaveReceived('log')->with('info', 'pbac.decision', Mockery::on(
+        fn (array $context) => $context['actor'] === $person->getMorphClass().':'.$person->getKey(),
+    ))->once();
+
+    expect($login->can('login.use'))->toBeFalse()
+        ->and($login->permissionNames())->toBe(['login.use'])
+        ->and(app(Authorizer::class)->inspect($login, 'login.use')?->allowed())->toBeTrue();
+
+    $login->resolveActor = fn () => $other;
+
+    expect($login->can('people.read'))->toBeFalse();
+});
+
+it('denies a managed ability when the actor cannot be resolved and tries again on the next check', function () {
+    Exceptions::fake();
+    $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
+    $person = Team::create(['name' => 'Person']);
+    $role = Role::findOrCreate('reader')->givePermissionTo('people.read');
+    $person->assignRole($role, global: true);
+    $login->assignRole($role, global: true);
+    $login->resolveActor = fn () => throw new RuntimeException('Private resolver details');
+
+    $response = Gate::forUser($login)->inspect('people.read');
+
+    expect($response->denied())->toBeTrue()
+        ->and($response->message())->toBe('pbac.actor_resolution_failed')
+        ->and(Pbac::lastDecision()?->reason())->toBe('pbac.actor_resolution_failed')
+        ->and(Pbac::lastDecision()?->trace()->visible())->toBe([
+            ['step' => 'actor_resolution_failed', 'context' => []],
+        ]);
+    Exceptions::assertReportedCount(1);
+
+    $login->resolveActor = fn () => $person;
+
+    expect($login->can('people.read'))->toBeTrue();
+    Exceptions::assertReportedCount(1);
+});
+
+it('hands an unmanaged ability to the login gate only when no all-permissions policy applies', function () {
+    Exceptions::fake();
+    $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
+    $login->resolveActor = fn () => null;
+    $context = projectContext(1);
+    $record = ContextOwnedProject::query()->findOrFail(projectContext(2)->getKey());
+    $record->ownerContext = [null];
+    Gate::define('native.view', fn (ActorLogin $user) => $user === $login);
+    $gate = Gate::forUser($login);
+    config(['pbac.policies' => ['example' => ExampleAccessPolicy::class]]);
+    $policy = Pbac::policies()->save('example', 'users', allPermissions: true, context: $context);
+    $policyRan = false;
+    app()->instance(ExampleAccessPolicy::class, new ExampleAccessPolicy(function () use (&$policyRan): bool {
+        $policyRan = true;
+
+        return true;
+    }));
+
+    expect($gate->allows('native.view', $record))->toBeTrue()
+        ->and(Pbac::lastDecision())->toBeNull();
+
+    $record->ownerContext = [$context, null];
+    expect($gate->inspect('native.view', $record)->message())->toBe('pbac.actor_resolution_failed');
+
+    $unavailableRecord = (new class extends Model implements HasPbacContext
+    {
+        public function pbacContext(): Model|array|null
+        {
+            throw new RuntimeException('Context unavailable');
+        }
+    })->newFromBuilder(['id' => 1]);
+    expect($gate->inspect('native.view', $unavailableRecord)->message())->toBe('pbac.actor_resolution_failed');
+
+    Pbac::policies()->setEnabled($policy, false);
+    expect($gate->allows('native.view', $record))->toBeTrue();
+
+    config(['pbac.gate.fallback_to_laravel_gates' => false]);
+    expect($gate->inspect('native.view', $record)->message())->toBe('pbac.permission_not_found');
+
+    config(['pbac.gate.manage_existing_permissions_only' => false]);
+    expect($gate->inspect('native.view', $record)->message())->toBe('pbac.actor_resolution_failed')
+        ->and($policyRan)->toBeFalse();
+    Exceptions::assertReportedCount(6);
+});
+
+it('passes the mapped model to access policies and inherited permission conditions', function () {
+    $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
+    $person = Team::create(['name' => 'Person']);
+    $organisation = Team::create(['name' => 'Organisation']);
+    $area = Project::create(['name' => 'Area']);
+    $record = Project::create(['name' => 'Person']);
+    $login->resolveActor = fn () => $person;
+
+    config([
+        'pbac.conditions' => ['project-editor' => ActorProjectCondition::class],
+        'pbac.policies' => ['example' => ExampleAccessPolicy::class],
+    ]);
+    $member = Role::findOrCreate('member', $organisation);
+    $person->assignRole($member, context: $organisation);
+    $editor = Role::findOrCreate('editor', $area)->givePermissionTo('projects.update', $record, when: 'project-editor');
+    $organisation->assignRole($editor, context: $area);
+
+    Pbac::policies()->save('example', 'users', permissions: ['projects.update']);
+    app()->instance(ExampleAccessPolicy::class, new ExampleAccessPolicy(
+        fn (mixed $actor) => $actor === $person ? null : false,
+    ));
+
+    expect(Pbac::inContext($area, fn () => $login->can('projects.update', $record)))->toBeTrue()
+        ->and($login->can('projects.update', $record))->toBeFalse();
+});
+
+it('accepts a login itself as the actor without resolving a second hop', function () {
+    $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
+    $login->assignRole(Role::findOrCreate('reader')->givePermissionTo('people.read'), global: true);
+    $login->resolveActor = fn () => $login;
+
+    expect($login->can('people.read'))->toBeTrue();
+});
+
+it('rejects an unsaved or unidentifiable actor', function (bool $exists) {
+    Exceptions::fake();
+    $login = ActorLogin::create(['name' => 'Login', 'email' => 'login@example.test']);
+    $person = $exists ? (new Team)->newFromBuilder([]) : new Team;
+    $login->resolveActor = fn () => $person;
+    $login->assignRole(Role::findOrCreate('reader')->givePermissionTo('people.read'), global: true);
+
+    expect(Gate::forUser($login)->inspect('people.read')->message())->toBe('pbac.actor_resolution_failed');
+    Exceptions::assertReportedCount(1);
+})->with([false, true]);
