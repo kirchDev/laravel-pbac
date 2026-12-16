@@ -6,7 +6,6 @@ namespace KirchDev\Pbac\Relations;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use KirchDev\Pbac\Models\RolePermission;
@@ -20,6 +19,8 @@ use KirchDev\Pbac\Models\RolePermission;
  */
 class RolePermissionRelation extends BelongsToMany
 {
+    use RejectsOrPivotWrites;
+
     /**
      * @param  array<string, mixed>  $attributes
      * @return array<string, mixed>
@@ -41,6 +42,8 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     public function attach($ids, array $attributes = [], $touch = true): void
     {
+        $this->assertNoOrPivotFilters();
+
         $this->parent->getConnection()->transaction(fn () => $this->attachGrants($ids, $attributes, $touch));
     }
 
@@ -67,6 +70,7 @@ class RolePermissionRelation extends BelongsToMany
      */
     public function sync($ids, $detaching = true): array
     {
+        $this->assertNoOrPivotFilters();
         $this->assertUnfiltered();
 
         return $this->parent->getConnection()->transaction(fn () => parent::sync($ids, $detaching));
@@ -75,20 +79,10 @@ class RolePermissionRelation extends BelongsToMany
     /** @return array<string, mixed> */
     public function toggle($ids, $touch = true): array
     {
+        $this->assertNoOrPivotFilters();
         $this->assertUnfiltered();
 
         return $this->parent->getConnection()->transaction(fn () => parent::toggle($ids, $touch));
-    }
-
-    /** @param array<array-key, mixed> $values */
-    public function wherePivotBetween($column, array $values, $boolean = 'and', $not = false): static
-    {
-        $column = $this->qualifyPivotColumn($column);
-        // Early Laravel 13 versions apply range filters only to reads, leaving pivot writes unscoped.
-        $this->pivotWheres[] = [static fn (Builder $query) => $query->whereBetween($column, $values, 'and', $not), null, null, $boolean];
-        $this->query->whereBetween($column, $values, $boolean, $not);
-
-        return $this;
     }
 
     private function assertUnfiltered(): void
@@ -124,6 +118,8 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     public function updateExistingPivot($id, array $attributes, $touch = true): int
     {
+        $this->assertNoOrPivotFilters();
+
         $rows = $this->newPivotStatementForId($id)->limit(2)->get();
         if ($rows->isEmpty()) {
             return 0;
