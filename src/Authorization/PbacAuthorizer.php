@@ -8,7 +8,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use KirchDev\Pbac\Contracts\Authorizer;
-use KirchDev\Pbac\Contracts\HasPbacContext;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\PbacManager;
@@ -62,7 +61,7 @@ final class PbacAuthorizer implements Authorizer
         }
 
         try {
-            $recordContexts = $record instanceof HasPbacContext ? $this->recordContexts($record) : null;
+            $recordContexts = Target::contextIdentifiers($record);
         } catch (Throwable $failure) {
             return $this->publishDecision($actor, $ability, $this->contextResolutionFailure($actor, $ability, $failure, $batch));
         }
@@ -218,16 +217,6 @@ final class PbacAuthorizer implements Authorizer
             'contexts' => rescue(fn () => array_values(ModelIdentifier::index($this->manager->currentContexts())), report: false),
             'trace' => $decision->trace()->visible(),
         ]);
-    }
-
-    /** @return array<string, ModelIdentifier> */
-    private function recordContexts(HasPbacContext $record): array
-    {
-        $contexts = $record->pbacContext();
-
-        return ModelIdentifier::index(is_array($contexts)
-            ? array_values(array_filter($contexts, static fn (mixed $context): bool => $context !== null))
-            : ($contexts === null ? [] : [$contexts]));
     }
 
     /** @param array<string, ModelIdentifier> $contexts */

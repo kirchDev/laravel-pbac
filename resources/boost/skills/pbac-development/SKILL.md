@@ -52,6 +52,15 @@ Gate::allows('posts.update', $post);   // target-scoped grant
 Gate::inspect('posts.update');         // Response, with the reason of a denial as message()
 ```
 
+For applications that keep roles on a `Person`, implement
+`KirchDev\Pbac\Contracts\HasPbacActor` on the login. Return the persisted person from
+`pbacActor(): Model`. PBAC resolves one model per Gate check and uses it for role grants,
+policies, conditions, cache keys and decision logs. Laravel's own checks keep the login.
+Direct authorizer calls and `HasRoles` methods use the actor they were called with or on.
+Laravel reports a resolution failure and PBAC denies with `pbac.actor_resolution_failed`
+when it must decide. An unknown ability still follows the configured fallback when no
+enabled all-permissions policy applies.
+
 PBAC evaluates applicable access policies on every Gate check, including for guests. Any denial
 wins. A policy can allow a managed permission for a guest or an Eloquent model, even without a role.
 If policies leave the decision open, PBAC checks roles through `RolePermissionQuery`. Permission

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KirchDev\Pbac\Support;
 
 use Illuminate\Database\Eloquent\Model;
+use KirchDev\Pbac\Contracts\HasPbacContext;
 
 final class Target
 {
@@ -34,5 +35,19 @@ final class Target
         }
 
         return null;
+    }
+
+    /** @return array<string, ModelIdentifier>|null */
+    public static function contextIdentifiers(?Model $record): ?array
+    {
+        if (! $record instanceof HasPbacContext) {
+            return null;
+        }
+
+        $contexts = $record->pbacContext();
+
+        return ModelIdentifier::index(is_array($contexts)
+            ? array_values(array_filter($contexts, static fn (mixed $context): bool => $context !== null))
+            : ($contexts === null ? [] : [$contexts]));
     }
 }
