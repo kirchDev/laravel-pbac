@@ -74,7 +74,7 @@ final readonly class PbacGate
         try {
             if ((bool) config('pbac.gate.manage_existing_permissions_only', true)
                 && $this->permissions->resolve($ability) === null
-                && ! $this->policies->canDenyUnknownAbilityForUser($login, $arguments, $this->manager->currentContexts())) {
+                && ! $this->policies->canDenyUnknownAbilityForUser($login, $arguments, $this->manager->authorizationContexts())) {
                 return null;
             }
         } catch (Throwable) {

@@ -121,9 +121,11 @@ context is redacted by default; `Pbac::withUnredactedTrace(fn () => ...)` lifts 
 (default) or `all`.
 
 `pbac.context_resolution_failed` and the `context_resolution_failed` trace step indicate a
-failure resolving the target's owning contexts. Laravel receives the original exception.
-Eager-load the relations used by `pbacContext()` before checking a collection with strict
-lazy loading enabled.
+failure identifying an active context or resolving the target's owning contexts. Laravel
+receives the original exception. Eager-load the relations used by `pbacContext()` before
+checking a collection with strict lazy loading enabled. Checks skip active instances
+whose Eloquent `exists` flag is false. Unsaved targets still reach callbacks and can
+match untargeted grants.
 
 ## Testing
 

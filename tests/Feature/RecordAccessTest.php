@@ -3,14 +3,51 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use KirchDev\Pbac\Contracts\Authorizer;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\ContextOwnedProject;
 use KirchDev\Pbac\Tests\Fixtures\ExampleAccessPolicy;
+use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\ProjectEditorCondition;
 use KirchDev\Pbac\Tests\Fixtures\Team;
 use KirchDev\Pbac\Tests\Fixtures\User;
+
+it('defers unmanaged abilities with an unsaved model to Laravel', function () {
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $record = new Project(['name' => 'Draft']);
+    Gate::define('native-create', fn (User $user, Project $project) => $project === $record);
+
+    expect(app(Authorizer::class)->inspect($actor, 'native-create', [$record]))->toBeNull()
+        ->and($actor->can('native-create', $record))->toBeTrue()
+        ->and(Pbac::inspectMany($actor, 'native-create', collect(['draft' => $record]))->all())->toBe(['draft' => null]);
+});
+
+it('matches only untargeted grants for unsaved records and recognizes the target once saved', function () {
+    config(['pbac.conditions' => ['project-editor' => ProjectEditorCondition::class]]);
+    $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
+    $stored = projectContext(1);
+    $draft = (new Project(['name' => 'Member']))->forceFill(['id' => $stored->getKey()]);
+    $future = (new Project(['name' => 'Member']))->forceFill(['id' => 2]);
+    $role = Role::findOrCreate('editor')->givePermissionTo('read', $stored)
+        ->givePermissionTo('projects.update', when: 'project-editor');
+    $actor->assignRole($role, global: true);
+    Pbac::setContext(projectContext(3));
+
+    expect($actor->can('read', $draft))->toBeFalse()
+        ->and($actor->can('read', $stored))->toBeTrue()
+        ->and($actor->can('projects.update', $draft))->toBeTrue()
+        ->and($actor->can('read', $future))->toBeFalse();
+
+    $decisions = Pbac::inspectMany($actor, 'read', collect(['draft' => $draft, 4 => $stored, 'future' => $future]));
+    expect($decisions->map(fn ($decision) => $decision->allowed())->all())
+        ->toBe(['draft' => false, 4 => true, 'future' => false]);
+
+    $stored->delete();
+    $draft->save();
+    expect($actor->can('read', $draft))->toBeTrue();
+});
 
 it('discovers direct and restricted inherited role contexts without changing the active contexts', function () {
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
@@ -84,9 +121,10 @@ it('evaluates inherited grants and conditions per record with a bounded query co
     $team->assignRole($editor, context: $context);
     Pbac::setContext($context);
 
-    $records = collect(['first' => $alice, 'different copy' => $bob, 'out of scope' => $owned, 10 => $alice]);
+    $draft = new Project(['name' => 'Member']);
+    $records = collect(['draft' => $draft, 'first' => $alice, 'different copy' => $bob, 'out of scope' => $owned, 10 => $alice]);
     $expected = $records->map(fn ($record) => app(Authorizer::class)->inspect($actor, 'projects.update', [$record])->allowed());
-    expect($expected->all())->toBe(['first' => true, 'different copy' => false, 'out of scope' => false, 10 => true]);
+    expect($expected->all())->toBe(['draft' => true, 'first' => true, 'different copy' => false, 'out of scope' => false, 10 => true]);
 
     DB::transaction(function () use ($actor, $records, $expected) {
         DB::enableQueryLog();
