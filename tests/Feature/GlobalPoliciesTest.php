@@ -345,13 +345,14 @@ it('denies when stored policy applicability cannot be loaded', function (bool $o
     expect($decision->denied())->toBeTrue();
 })->with(['record ownership' => true, 'policy discovery' => false]);
 
-it('logs a policy denial even when the active context identity is unavailable', function () {
+it('logs a managed denial when the active context identity is unavailable', function () {
     config(['pbac.trace.log.enabled' => true]);
+    Permission::findOrCreate('read');
     $context = Project::create(['name' => 'Workspace']);
     Pbac::setContext($context);
     $context->setRawAttributes([], sync: true);
 
-    expect(Gate::forUser(null)->inspect('read')->message())->toBe('pbac.policy_denied');
+    expect(Gate::forUser(null)->inspect('read')->message())->toBe('pbac.context_resolution_failed');
 });
 
 it('stores and checks filtered policies when the permission pivot key is named policy_id', function () {

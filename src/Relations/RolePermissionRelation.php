@@ -11,6 +11,7 @@ use InvalidArgumentException;
 use KirchDev\Pbac\Models\RolePermission;
 use KirchDev\Pbac\Relations\Concerns\ValidatesMorphKeys;
 use KirchDev\Pbac\Support\MorphKey;
+use RuntimeException;
 
 /**
  * @template TRelated of Model
@@ -22,6 +23,7 @@ use KirchDev\Pbac\Support\MorphKey;
 class RolePermissionRelation extends BelongsToMany
 {
     use LocksPivotReads;
+    use RejectsOrPivotWrites;
 
     /** @use ValidatesMorphKeys<TRelated, TGrant> */
     use ValidatesMorphKeys;
@@ -47,6 +49,7 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     public function attach($ids, array $attributes = [], $touch = true): void
     {
+        $this->assertNoOrPivotFilters();
         $this->assertValidMorphFilter('target');
 
         $this->withLockedPivotReads(fn () => $this->attachGrants($ids, $attributes, $touch));
@@ -63,8 +66,9 @@ class RolePermissionRelation extends BelongsToMany
     {
         $created = false;
         foreach ($records as $record) {
+            /** @var TGrant $grant */
             $grant = $this->newPivot($record);
-            $grant->save();
+            $this->saveGrant($grant);
             $created = $created || $grant->wasRecentlyCreated;
         }
 
@@ -155,6 +159,7 @@ class RolePermissionRelation extends BelongsToMany
 
     private function validateRecords(mixed $ids): void
     {
+        $this->assertNoOrPivotFilters();
         $this->assertValidMorphFilter('target');
         $this->assertUnfiltered();
         foreach ($this->formatRecordsList($this->parseIds($ids)) as $attributes) {
@@ -184,12 +189,14 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     protected function validateMorphWrite(array $attributes): void
     {
+        $this->assertNoOrPivotFilters();
         $this->assertValidMorphFilter('target');
         $this->assertTargetAttribute($attributes);
     }
 
     public function detach($ids = null, $touch = true): int
     {
+        $this->assertNoOrPivotFilters();
         $this->assertValidMorphFilter('target');
 
         return $this->withLockedPivotReads(fn () => parent::detach($ids, $touch));
@@ -253,7 +260,11 @@ class RolePermissionRelation extends BelongsToMany
     {
         /** @var TGrant $grant */
         $grant = $this->newExistingPivot((array) $row);
-        if (! $grant->fillGrantAttributes($attributes)->isDirty() || ! $grant->save() || ! $grant->wasChanged()) {
+        if (! $grant->fillGrantAttributes($attributes)->isDirty()) {
+            return 0;
+        }
+        $this->saveGrant($grant);
+        if (! $grant->wasChanged()) {
             return 0;
         }
 
@@ -262,6 +273,13 @@ class RolePermissionRelation extends BelongsToMany
         }
 
         return 1;
+    }
+
+    private function saveGrant(RolePermission $grant): void
+    {
+        if (! $grant->save()) {
+            throw new RuntimeException('Permission grant save was cancelled.');
+        }
     }
 
     /** @param array<string, mixed> $attributes */

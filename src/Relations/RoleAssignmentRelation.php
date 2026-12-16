@@ -10,11 +10,13 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
+use InvalidArgumentException;
 use KirchDev\Pbac\Models\RoleAssignment;
 use KirchDev\Pbac\Relations\Concerns\ValidatesMorphKeys;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\MorphKey;
 use KirchDev\Pbac\Support\RoleAssignmentLock;
+use RuntimeException;
 
 /**
  * @internal
@@ -30,6 +32,7 @@ class RoleAssignmentRelation extends MorphToMany
     use LocksPivotReads {
         newPivotQuery as private newPivotQueryWithLock;
     }
+    use RejectsOrPivotWrites;
 
     /** @use ValidatesMorphKeys<TRelated, TAssignment> */
     use ValidatesMorphKeys;
@@ -97,6 +100,7 @@ class RoleAssignmentRelation extends MorphToMany
     /** @param array<string, mixed> $attributes */
     public function attach($ids, array $attributes = [], $touch = true): void
     {
+        $this->assertNoOrPivotFilters();
         $this->assertHolder();
 
         $this->writeAssignments(function () use ($ids, $attributes, $touch): void {
@@ -104,8 +108,19 @@ class RoleAssignmentRelation extends MorphToMany
         });
     }
 
+    /** @param array<string, mixed> $attributes */
+    protected function attachUsingCustomClass($ids, array $attributes): void
+    {
+        foreach ($this->formatAttachRecords($this->parseIds($ids), $attributes) as $record) {
+            if (! $this->newPivot($record)->save()) {
+                throw new RuntimeException('Role assignment save was cancelled.');
+            }
+        }
+    }
+
     public function detach($ids = null, $touch = true): int
     {
+        $this->assertNoOrPivotFilters();
         $this->assertHolder();
 
         return $this->writeAssignments(fn () => parent::detach($ids, $touch));
@@ -117,6 +132,7 @@ class RoleAssignmentRelation extends MorphToMany
      */
     public function sync($ids, $detaching = true): array
     {
+        $this->assertNoOrPivotFilters();
         $this->assertHolder();
         $this->formatAttachRecords($this->parseIds($ids), []);
 
@@ -126,6 +142,7 @@ class RoleAssignmentRelation extends MorphToMany
     /** @return array<string, mixed> */
     public function toggle($ids, $touch = true): array
     {
+        $this->assertNoOrPivotFilters();
         $this->assertHolder();
         $this->formatAttachRecords($this->parseIds($ids), []);
 
@@ -136,6 +153,7 @@ class RoleAssignmentRelation extends MorphToMany
     public function updateExistingPivot($id, array $attributes, $touch = true): int
     {
         $this->validateMorphWrite($attributes);
+        $this->assertIdentity($this->parseId($id), $attributes);
 
         return $this->writeAssignments(fn () => parent::updateExistingPivot($id, $attributes, $touch));
     }
@@ -160,8 +178,11 @@ class RoleAssignmentRelation extends MorphToMany
      */
     protected function formatAttachRecord($key, $value, $attributes, $hasTimestamps)
     {
+        $id = is_array($value) ? $key : $value;
+        $this->assertIdentity($id, $attributes, is_array($value) ? $value : []);
         $record = parent::formatAttachRecord($key, $value, $attributes, $hasTimestamps);
         MorphKey::assertHolder($record[$this->foreignPivotKey], $this->related->getConnection());
+        $this->assertIdentity($id, $record);
 
         return $record;
     }
@@ -179,6 +200,7 @@ class RoleAssignmentRelation extends MorphToMany
     /** @param array<string, mixed> $attributes */
     protected function validateMorphWrite(array $attributes): void
     {
+        $this->assertNoOrPivotFilters();
         $this->assertHolder();
         if (array_key_exists($this->foreignPivotKey, $attributes)) {
             MorphKey::assertHolder($attributes[$this->foreignPivotKey], $this->related->getConnection());
@@ -205,5 +227,34 @@ class RoleAssignmentRelation extends MorphToMany
                 RoleAssignmentLock::acquire($this->parent, $id);
             }
         });
+    }
+
+    /** @param array<string, mixed> ...$attributeSets */
+    private function assertIdentity(mixed $id, array ...$attributeSets): void
+    {
+        $identity = [
+            $this->relatedPivotKey => $id,
+            $this->foreignPivotKey => $this->parent->getAttribute($this->parentKey),
+            $this->morphType => $this->morphClass,
+        ];
+        foreach ($this->pivotValues as ['column' => $column, 'value' => $value]) {
+            if (array_key_exists($column, $identity)) {
+                $this->assertIdentityValue($identity[$column], $value);
+            }
+        }
+        foreach ($attributeSets as $attributes) {
+            foreach (array_intersect_key($attributes, $identity) as $column => $value) {
+                $this->assertIdentityValue($identity[$column], $value);
+            }
+        }
+    }
+
+    private function assertIdentityValue(mixed $expected, mixed $value): void
+    {
+        if ((! is_int($expected) && ! is_string($expected))
+            || (! is_int($value) && ! is_string($value))
+            || (string) $value !== (string) $expected) {
+            throw new InvalidArgumentException('The role assignment identity must match the role and holder of the relationship.');
+        }
     }
 }
