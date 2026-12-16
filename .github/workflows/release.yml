@@ -57,7 +57,10 @@ jobs:
         run: |
           version=$(jq -er '.version' package.json)
           tag="v$version"
-          git rev-parse --verify "refs/tags/$tag^{commit}" >/dev/null
+          if ! git merge-base --is-ancestor "refs/tags/$tag" HEAD; then
+            echo "::error::$tag is missing from main history. Verify the previous release before preparing another."
+            exit 1
+          fi
           if ! gh release view "$tag" --json isDraft --jq '.isDraft' | grep -Fxq false; then
             echo "::error::$tag is not published. Rerun the workflow for that release merge before preparing another."
             exit 1
