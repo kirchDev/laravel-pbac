@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
+use KirchDev\Pbac\Authorization\ActorResolver;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PbacAuthorizer;
 use KirchDev\Pbac\Authorization\PermissionCandidates;
@@ -15,11 +16,13 @@ use KirchDev\Pbac\Authorization\PermissionDiscovery;
 use KirchDev\Pbac\Authorization\PermissionResolver;
 use KirchDev\Pbac\Authorization\PolicyStore;
 use KirchDev\Pbac\Contracts\Authorizer;
+use KirchDev\Pbac\Contracts\HasPbacActor;
 use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use Throwable;
 
 final class PbacManager implements Resettable
 {
@@ -52,6 +55,17 @@ final class PbacManager implements Resettable
             return new Collection;
         }
 
+        if ($actor instanceof HasPbacActor) {
+            $actors = app(ActorResolver::class);
+            try {
+                $actor = $actors->resolve($actor);
+            } catch (Throwable $exception) {
+                report($exception);
+
+                return $targets->map(static fn (Model $target): ?Decision => $actors->failureDecision($actor, $ability, [$target]));
+            }
+        }
+
         $authorizer = app(Authorizer::class);
         if ($authorizer instanceof PbacAuthorizer) {
             return $authorizer->inspectMany($actor, $ability, $targets);
@@ -62,12 +76,20 @@ final class PbacManager implements Resettable
 
     public function permissionCandidates(?Model $actor, string $ability, string $contextType): PermissionCandidates
     {
+        if ($actor instanceof HasPbacActor) {
+            $actor = app(ActorResolver::class)->resolve($actor);
+        }
+
         return app(PermissionDiscovery::class)->candidates($actor, $ability, $contextType);
     }
 
     /** @return list<ModelIdentifier> */
     public function roleContexts(Model $actor, string $contextType): array
     {
+        if ($actor instanceof HasPbacActor) {
+            $actor = app(ActorResolver::class)->resolve($actor);
+        }
+
         return app(RolePermissionQuery::class)->roleContexts($actor, $contextType);
     }
 

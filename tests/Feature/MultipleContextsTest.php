@@ -81,6 +81,40 @@ it('checks roles from any active context and keeps global grants available', fun
         ->and($user->can('projects.view'))->toBeTrue();
 });
 
+it('evaluates a same-type role condition only for its own context record', function () {
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $team = Team::create(['name' => 'Team']);
+    $other = Team::create(['name' => 'Other team']);
+    $condition = new class implements PermissionCondition
+    {
+        /** @var list<Model> */
+        public array $records = [];
+
+        public function allows(Model $user, Model $permission, array $contexts, Model $record): bool
+        {
+            $this->records[] = $record;
+
+            return false;
+        }
+    };
+    config(['pbac.conditions' => ['record-check' => $condition::class]]);
+    app()->instance($condition::class, $condition);
+    $role = Role::findOrCreate('reader', $team)->givePermissionTo('read', when: 'record-check');
+    $user->assignRole($role, context: $team);
+
+    Pbac::inContext($team, function () use ($user, $team, $other, $condition): void {
+        $user->can('read', $team);
+        $user->can('read', $other);
+        expect($condition->records)->toBe([$team]);
+
+        $condition->records = [];
+        $decisions = Pbac::inspectMany($user, 'read', collect([$team, $other]));
+
+        expect($condition->records)->toBe([$team])
+            ->and($decisions->last()?->reason())->toBe('pbac.no_matching_role_permission');
+    });
+});
+
 it('limits scoped role grants to the intersection of active and record contexts', function () {
     $user = User::create(['name' => 'Editor', 'email' => 'editor@example.test']);
     $workspace = Project::create(['name' => 'Workspace']);
