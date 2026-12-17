@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KirchDev\Pbac\Facades\Pbac;
@@ -174,6 +176,40 @@ it('rejects a late connection mismatch before saving any model in a relation bat
         ->and($relation->count())->toBe(0)
         ->and($holder->can('records.read'))->toBeFalse();
 })->with(['holder.roles', 'role.permissions', 'permission.roles'])->with(['saveMany', 'saveManyQuietly']);
+
+it('rejects mismatched models before starting a pivot transaction', function (string $path, string $method) {
+    config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $role = Role::findOrCreate('reader');
+    $permission = Permission::findOrCreate('records.read');
+    [$relation, $related] = match ($path) {
+        'holder.roles' => [$holder->roles(), $role],
+        'role.permissions' => [$role->permissions(), $permission],
+        'permission.roles' => [$permission->roles(), $role],
+    };
+    $foreign = (clone $related)->setConnection('other');
+    $arguments = match ($method) {
+        'updateExistingPivotOrFail' => [$foreign, []],
+        'syncWithPivotValuesOrFail' => [new Collection([$related, $foreign]), []],
+        default => [new Collection([$related, $foreign])],
+    };
+
+    $transactions = 0;
+    Event::listen(TransactionBeginning::class, function () use (&$transactions): void {
+        $transactions++;
+    });
+    expect(fn () => $relation->{$method}(...$arguments))->toThrow(InvalidArgumentException::class, 'PBAC connection');
+    expect($transactions)->toBe(0)
+        ->and($relation->count())->toBe(0);
+})->with(['holder.roles', 'role.permissions', 'permission.roles'])->with([
+    'attachOrFail',
+    'detachOrFail',
+    'syncOrFail',
+    'syncWithoutDetachingOrFail',
+    'syncWithPivotValuesOrFail',
+    'toggleOrFail',
+    'updateExistingPivotOrFail',
+]);
 
 it('allows targets and contexts on another connection in single and batched checks', function () {
     config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);

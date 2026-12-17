@@ -13,6 +13,7 @@ use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use KirchDev\Pbac\Models\RoleAssignment;
 use KirchDev\Pbac\Relations\Concerns\ValidatesMorphKeys;
+use KirchDev\Pbac\Relations\Concerns\ValidatesPivotConnections;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\MorphKey;
 use KirchDev\Pbac\Support\PbacConnection;
@@ -37,6 +38,8 @@ class RoleAssignmentRelation extends MorphToMany
 
     /** @use ValidatesMorphKeys<TRelated, TAssignment> */
     use ValidatesMorphKeys;
+
+    use ValidatesPivotConnections;
 
     protected function addWhereConstraints()
     {

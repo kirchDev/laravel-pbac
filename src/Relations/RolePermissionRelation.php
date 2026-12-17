@@ -10,6 +10,7 @@ use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use KirchDev\Pbac\Models\RolePermission;
 use KirchDev\Pbac\Relations\Concerns\ValidatesMorphKeys;
+use KirchDev\Pbac\Relations\Concerns\ValidatesPivotConnections;
 use KirchDev\Pbac\Support\MorphKey;
 use KirchDev\Pbac\Support\PbacConnection;
 use RuntimeException;
@@ -28,6 +29,8 @@ class RolePermissionRelation extends BelongsToMany
 
     /** @use ValidatesMorphKeys<TRelated, TGrant> */
     use ValidatesMorphKeys;
+
+    use ValidatesPivotConnections;
 
     /** @param list<TParent> $models */
     public function addEagerConstraints(array $models): void
