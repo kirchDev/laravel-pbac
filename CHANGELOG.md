@@ -1,5 +1,44 @@
 # Changelog
 
+# 0.13.0 (2026-12-17)
+
+## ⚠ BREAKING CHANGES
+
+- require exact holder and target morph keys (#177, [8383938](https://github.com/kirchdev/laravel-pbac/commit/8383938b1d3d4fb0e9f5b5f41dc5a5f4bef6a646))
+- restrict scoped role grants on context records (#171, [9c5be82](https://github.com/kirchdev/laravel-pbac/commit/9c5be82b1361754cf563285d7cc15c1c776be6e1))
+- require holder opt-in for role inheritance (#175, [37167ef](https://github.com/kirchdev/laravel-pbac/commit/37167efb30c37a98496b77d295ee92991385933b))
+
+## Features
+
+- **docs:** document combining PBAC with Laravel policies (#148, [6e4d30f](https://github.com/kirchdev/laravel-pbac/commit/6e4d30f113a48097554d43c87d85460121057ccc))
+- add record access discovery and batch inspection (#149, [042a970](https://github.com/kirchdev/laravel-pbac/commit/042a97021e6299fc84bcbbe788cd5cff6cdc0372))
+- let login users name their PBAC actor (#152, [7e47ef5](https://github.com/kirchdev/laravel-pbac/commit/7e47ef5f2c61cc8063de70649c9b22a7ed013c10))
+
+## Bug Fixes
+
+- read actor role checks from the write connection (#146, [34a95ef](https://github.com/kirchdev/laravel-pbac/commit/34a95ef3d276ad94af0b02d3319fd78a8979f2ed))
+- **auth:** handle nullable target contexts (#147, [e03e343](https://github.com/kirchdev/laravel-pbac/commit/e03e343a12f1785d311702605caeceb937aa93f3))
+- remove grants when their target is deleted (#151, [f37a7d4](https://github.com/kirchdev/laravel-pbac/commit/f37a7d4d053f140772aea89f46151b8c0a676df2))
+- **tooling:** skip CHANGELOG.md in the pre-commit formatter (#183, [b37c541](https://github.com/kirchdev/laravel-pbac/commit/b37c541737a1d4f01d6b95d84c74bc3ad1215110))
+- match permission names and role command identifiers exactly (#173, [60c53f0](https://github.com/kirchdev/laravel-pbac/commit/60c53f0db996ece9ddc793b1528b84d872b35f9c))
+- preserve targeted grants when syncing related IDs (#176, [b36a666](https://github.com/kirchdev/laravel-pbac/commit/b36a666cc0bc3e7ecf6dbc110e7bdbc2b355e3d1))
+- resolve mapped actors for list access (#179, [881337d](https://github.com/kirchdev/laravel-pbac/commit/881337d7d80dba6545e6dd9db479bd97148fe038))
+- reject flat Spatie role collisions across guards (#180, [c68233f](https://github.com/kirchdev/laravel-pbac/commit/c68233fd9e46ab8269050badea488cac9d1320ba))
+- handle unsaved targets and deleted active contexts (#174, [f99bedf](https://github.com/kirchdev/laravel-pbac/commit/f99bedf79f38da22c05c56245adedb3b71b153a8))
+- make role permission lookups read-only and use the writer (#170, [5a772ad](https://github.com/kirchdev/laravel-pbac/commit/5a772ad9390ae657a6016acc35634d10b33165d5))
+- harden grant and assignment writes (#185, [35b10de](https://github.com/kirchdev/laravel-pbac/commit/35b10de1dd37402fb5bd2f223116815cf82fc260))
+- reject top-level OR filters on pivot writes (#178, [368d2b7](https://github.com/kirchdev/laravel-pbac/commit/368d2b796c4e377338e6c19c9d78b495f3e52c45))
+- batch permission lookups for large context sets (#181, [20f522e](https://github.com/kirchdev/laravel-pbac/commit/20f522e8ffb7142e2d76ac9d66479cc73e533b5a))
+- use the writer for pivot relation mutations (#182, [6982968](https://github.com/kirchdev/laravel-pbac/commit/6982968901cbde88921aba469eed8848059f4771))
+- scope decision cache to database connections (#172, [d21f580](https://github.com/kirchdev/laravel-pbac/commit/d21f58049414a893b647246ae40fdcf9e843ae41))
+- enforce a single database connection for PBAC (#186, [31c716c](https://github.com/kirchdev/laravel-pbac/commit/31c716cde0056c31f70136f764ebbdb42d7119b6))
+
+## Documentation
+
+- explain why records are missing from lists (#153, [77b47b5](https://github.com/kirchdev/laravel-pbac/commit/77b47b5e46466a0c4bb04868d16d337af89c64cb))
+- **agents:** require signed commits (#154, [34f1535](https://github.com/kirchdev/laravel-pbac/commit/34f153536f2bc601bd41016ce448bb1dc8366931))
+- document role rollouts across contexts (#150, [06edcfa](https://github.com/kirchdev/laravel-pbac/commit/06edcfaed514a0c8ebff84592ef3f3adfdbb12bd))
+
 ## [0.12.0](https://github.com/kirchDev/laravel-pbac/compare/v0.11.2...v0.12.0) (2026-12-14)
 
 
