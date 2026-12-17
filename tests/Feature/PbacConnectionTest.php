@@ -111,7 +111,7 @@ it('rejects a directly saved PBAC model after switching connections', function (
     } else {
         expect($foreign->roles()->count())->toBe(0);
     }
-})->with([Role::class, Permission::class])->with(['save', 'saveOrIgnore'])->with([false, true]);
+})->with([[Role::class], [Permission::class]])->with(['save', 'saveOrIgnore'])->with([false, true]);
 
 it('preserves the holder when a permanent delete is rejected on another connection', function () {
     config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
