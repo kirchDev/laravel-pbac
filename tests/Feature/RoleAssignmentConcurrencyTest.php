@@ -9,6 +9,18 @@ use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\Team;
 
+function withCompetingPbacConnection(Closure $callback): void
+{
+    $connection = config('pbac.connection');
+    config(['pbac.connection' => 'competitor']);
+
+    try {
+        $callback();
+    } finally {
+        config(['pbac.connection' => $connection]);
+    }
+}
+
 it('serializes competing replacements for the same holder even when their restrictions differ', function () {
     $driver = DB::connection()->getDriverName();
     if (! in_array($driver, ['pgsql', 'mysql', 'mariadb'], true)) {
@@ -22,9 +34,12 @@ it('serializes competing replacements for the same holder even when their restri
     $auditor = Role::findOrCreate('auditor', $team);
     config(['database.connections.competitor' => array_diff_key(DB::connection()->getConfig(), ['name' => true])]);
     $competingTeam = Team::on('competitor')->findOrFail($team->getKey());
+    $competingProject = Project::on('competitor')->findOrFail($project->getKey());
     expect($competingTeam->getConnection()->getPdo())->not->toBe($team->getConnection()->getPdo());
     $competingTeam->getConnection()->statement($driver === 'pgsql' ? "SET lock_timeout = '100ms'" : 'SET innodb_lock_wait_timeout = 1');
-    $replacement = fn () => $competingTeam->syncRoles([['role' => $viewer, 'onlyForRole' => $auditor]], context: $project);
+    $replacement = fn () => withCompetingPbacConnection(fn () => $competingTeam->syncRoles([
+        ['role' => $viewer->getKey(), 'onlyForRole' => $auditor->getKey()],
+    ], context: $competingProject));
 
     DB::beginTransaction();
     try {
@@ -40,7 +55,7 @@ it('serializes competing replacements for the same holder even when their restri
     }
 
     $replacement();
-    $competingTeam->assignRole($viewer, context: $project, onlyForRole: $auditor);
+    withCompetingPbacConnection(fn () => $competingTeam->assignRole($viewer->getKey(), context: $competingProject, onlyForRole: $auditor->getKey()));
     expect($team->roles()->pluck('only_for_role_id')->all())->toBe([$auditor->getKey()]);
 });
 
@@ -57,20 +72,23 @@ it('applies the whole assignment change or retries the outer transaction on an o
     $auditor = Role::findOrCreate('auditor', $team);
     config(['database.connections.competitor' => array_diff_key(DB::connection()->getConfig(), ['name' => true])]);
     $competingTeam = Team::on('competitor')->findOrFail($team->getKey());
+    $competingProject = Project::on('competitor')->findOrFail($project->getKey());
     $other = $competingTeam->getConnection();
     $other->statement($driver === 'pgsql' ? 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ' : 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
 
-    $change = function () use ($replace, $other, $competingTeam, $project, $viewer, $lead, $auditor) {
+    $change = function () use ($replace, $other, $competingTeam, $competingProject, $viewer, $lead, $auditor) {
         $other->table('projects')->insert(['name' => 'Other outer work']);
-        if ($replace) {
-            $competingTeam->syncRoles([['role' => $viewer, 'onlyForRole' => $auditor]], context: $project);
-        } else {
-            $competingTeam->assignRole($viewer, context: $project, onlyForRole: $lead);
-        }
+        withCompetingPbacConnection(function () use ($replace, $competingTeam, $competingProject, $viewer, $lead, $auditor): void {
+            if ($replace) {
+                $competingTeam->syncRoles([['role' => $viewer->getKey(), 'onlyForRole' => $auditor->getKey()]], context: $competingProject);
+            } else {
+                $competingTeam->assignRole($viewer->getKey(), context: $competingProject, onlyForRole: $lead->getKey());
+            }
+        });
     };
     try {
         $other->transaction(function () use ($change, $competingTeam, $team, $project, $viewer, $lead) {
-            expect($competingTeam->roles()->count())->toBe(0);
+            withCompetingPbacConnection(fn () => expect($competingTeam->roles()->count())->toBe(0));
             $team->assignRole($viewer, context: $project, onlyForRole: $lead);
             $change();
         });

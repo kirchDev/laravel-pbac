@@ -21,7 +21,7 @@ Title should follow Conventional Commits (e.g. "feat: add ulid key type support"
 - [ ] `composer test` passes locally
 - [ ] `composer pint` and `composer larastan` pass locally
 - [ ] `pnpm check` passes locally
-- [ ] Docs updated (README / config inline docs / CHANGELOG entry handled by release-please)
+- [ ] Docs updated (README / config inline docs)
 - [ ] Commit messages follow Conventional Commits
 
 ## Related issues

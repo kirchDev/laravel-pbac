@@ -170,6 +170,7 @@ it('passes the mapped model to access policies and inherited permission conditio
 
     config([
         'pbac.conditions' => ['project-editor' => ActorProjectCondition::class],
+        'pbac.inheritance.holders' => [Team::class],
         'pbac.policies' => ['example' => ExampleAccessPolicy::class],
     ]);
     $member = Role::findOrCreate('member', $organisation);

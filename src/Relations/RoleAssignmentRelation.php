@@ -13,8 +13,10 @@ use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use KirchDev\Pbac\Models\RoleAssignment;
 use KirchDev\Pbac\Relations\Concerns\ValidatesMorphKeys;
+use KirchDev\Pbac\Relations\Concerns\ValidatesPivotConnections;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\MorphKey;
+use KirchDev\Pbac\Support\PbacConnection;
 use KirchDev\Pbac\Support\RoleAssignmentLock;
 use RuntimeException;
 
@@ -37,6 +39,8 @@ class RoleAssignmentRelation extends MorphToMany
     /** @use ValidatesMorphKeys<TRelated, TAssignment> */
     use ValidatesMorphKeys;
 
+    use ValidatesPivotConnections;
+
     protected function addWhereConstraints()
     {
         if (! MorphKey::fitsHolder($this->parent->getAttribute($this->parentKey), $this->related->getConnection())) {
@@ -53,6 +57,7 @@ class RoleAssignmentRelation extends MorphToMany
     {
         $ids = [];
         foreach ($models as $model) {
+            PbacConnection::assertMatches($model);
             $id = ModelIdentifier::persistedKey($model);
             if (MorphKey::fitsHolder($id, $this->related->getConnection())) {
                 $ids[(string) $id] = $id;
@@ -102,6 +107,7 @@ class RoleAssignmentRelation extends MorphToMany
     {
         $this->assertNoOrPivotFilters();
         $this->assertHolder();
+        PbacConnection::assertModelArguments($ids);
 
         $this->writeAssignments(function () use ($ids, $attributes, $touch): void {
             parent::attach($ids, $attributes, $touch);
@@ -122,6 +128,7 @@ class RoleAssignmentRelation extends MorphToMany
     {
         $this->assertNoOrPivotFilters();
         $this->assertHolder();
+        PbacConnection::assertModelArguments($ids);
 
         return $this->writeAssignments(fn () => parent::detach($ids, $touch));
     }
@@ -256,5 +263,20 @@ class RoleAssignmentRelation extends MorphToMany
             || (string) $value !== (string) $expected) {
             throw new InvalidArgumentException('The role assignment identity must match the role and holder of the relationship.');
         }
+    }
+
+    /** @return array<array-key, mixed> */
+    protected function parseIds($value)
+    {
+        PbacConnection::assertModelArguments($value);
+
+        return parent::parseIds($value);
+    }
+
+    protected function parseId($value)
+    {
+        PbacConnection::assertModelArguments($value);
+
+        return parent::parseId($value);
     }
 }

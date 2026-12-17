@@ -12,6 +12,8 @@ use KirchDev\Pbac\Support\MorphKey;
 
 class RoleAssignment extends MorphPivot
 {
+    use UsesPbacConnection;
+
     protected function fireModelEvent($event, $halt = true)
     {
         if ($event === 'saved' || $event === 'deleted') {
