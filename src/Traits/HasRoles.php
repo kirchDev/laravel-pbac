@@ -17,6 +17,7 @@ use KirchDev\Pbac\Queries\RolePermissionQuery;
 use KirchDev\Pbac\Relations\RoleAssignmentRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\MorphKey;
+use KirchDev\Pbac\Support\PbacConnection;
 use KirchDev\Pbac\Support\RoleAssignmentLock;
 
 /**
@@ -27,6 +28,13 @@ trait HasRoles
 {
     protected static function bootHasRoles(): void
     {
+        static::deleting(static function (Model $model): void {
+            if (! method_exists($model, 'isForceDeleting') || $model->isForceDeleting()) {
+                PbacConnection::assertMatches($model);
+                PbacConnection::assertStorageMatches();
+            }
+        });
+
         static::deleted(static function (Model $model): void {
             // Soft-deleted holders retain their assignments for restoration.
             if ($model->exists) {
@@ -38,7 +46,7 @@ trait HasRoles
             $modelKey = config('pbac.column_names.model_morph_key', 'model_id');
             $targetKey = config('pbac.column_names.target_morph_key', 'target_id');
             $rolePivot = config('pbac.column_names.role_pivot_key') ?: 'role_id';
-            $connection = $model->getConnection();
+            $connection = PbacConnection::get();
             $roles = $connection->table(config('pbac.table_names.roles', 'roles'))
                 ->where('context_type', $type)->where('context_id', (string) $id)
                 ->select('id');
@@ -72,6 +80,8 @@ trait HasRoles
      */
     public function roles(): MorphToMany
     {
+        PbacConnection::assertMatches($this);
+
         /** @var class-string<TRoleModel> $roleModel */
         $roleModel = config('pbac.models.role', Role::class);
         $table = config('pbac.table_names.model_has_roles', 'model_has_roles');
@@ -82,6 +92,8 @@ trait HasRoles
 
         $parent = ModelIdentifier::relationParent($this);
         $related = $parent->newRelatedInstance($roleModel);
+        PbacConnection::assertMatches($related);
+        PbacConnection::assertMatches(new $roleAssignmentModel);
 
         return (new RoleAssignmentRelation(
             $related->newQuery(), $parent, 'model', $table, $modelMorphKey, $rolePivot,
@@ -104,6 +116,8 @@ trait HasRoles
 
     public function assignRoles(Model|string|int|bool|null ...$roles): static
     {
+        $this->assertAssignmentConnections($roles);
+
         return $this->withLockedRoleAssignments(function () use ($roles): void {
             [$roles, $scope, $restriction] = $this->assignmentArguments($roles);
             $keys = $this->resolveRoleKeys($roles, $scope);
@@ -118,6 +132,8 @@ trait HasRoles
 
     public function removeRoles(Model|string|int|bool|null ...$roles): static
     {
+        $this->assertAssignmentConnections($roles);
+
         return $this->withLockedRoleAssignments(function () use ($roles): void {
             [$roles, $scope, $restriction] = $this->assignmentArguments($roles);
             $relation = $this->roles();
@@ -135,6 +151,9 @@ trait HasRoles
     /** @param iterable<Role|string|int|array{role: Role|string|int, onlyForRole: Role|string|int}> $roles */
     public function syncRoles(iterable $roles, bool $global = false, ?Model $context = null): static
     {
+        $roles = is_array($roles) ? $roles : iterator_to_array($roles, preserve_keys: false);
+        $this->roles();
+        PbacConnection::assertModelArguments($roles);
         $scope = $this->assignmentContext($global, $context);
 
         return $this->withLockedRoleAssignments(function () use ($scope, $roles): void {
@@ -190,7 +209,7 @@ trait HasRoles
 
     private function withLockedRoleAssignments(callable $change): static
     {
-        $connection = $this->getConnection();
+        $connection = PbacConnection::get();
         $id = $this->getKeyForSaveQuery();
         MorphKey::assertHolder($id, $connection);
         $connection->transaction(function () use ($change, $id): void {
@@ -200,6 +219,14 @@ trait HasRoles
         $this->resetPbacDecisionCache();
 
         return $this;
+    }
+
+    /** @param array<array-key, mixed> $arguments */
+    private function assertAssignmentConnections(array $arguments): void
+    {
+        $this->roles();
+        unset($arguments['context']);
+        PbacConnection::assertModelArguments($arguments);
     }
 
     public function hasRole(Role|string|int $role, bool $global = false, ?Model $context = null): bool
@@ -289,6 +316,9 @@ trait HasRoles
         $model = $this->roles()->getRelated();
         $keys = [];
         foreach ($roles as $role) {
+            if ($role instanceof Role) {
+                PbacConnection::assertMatches($role);
+            }
             $query = $model->newQuery()->where('context_type', $scope?->type)
                 ->where('context_id', $scope === null ? null : (string) $scope->id);
             if ($useWritePdo) {

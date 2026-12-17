@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Migrations\Migration;
-use Illuminate\Support\Facades\DB;
 use KirchDev\Pbac\Migrations\PreparesRoleContexts;
 
 return new class extends Migration
@@ -24,7 +23,7 @@ return new class extends Migration
             return;
         }
         $this->ensureLegacyColumnCanBeRemoved($scope);
-        $scoped = DB::table($roles)->useWritePdo()->whereNotNull($scope);
+        $scoped = $this->database()->table($roles)->useWritePdo()->whereNotNull($scope);
         $hasScopedRoles = $scoped->exists();
         if ($hasScopedRoles && ! is_subclass_of($this->legacyContextModel ?? '', Model::class)) {
             throw new RuntimeException('Set legacyContextModel to the organisation model in the published migration.');
@@ -37,10 +36,10 @@ return new class extends Migration
         $this->addRoleContext($roles);
         if ($hasScopedRoles && $this->legacyContextModel !== null) {
             /** @var literal-string $original Grammar-quoted legacy column verified against the schema. */
-            $original = DB::connection()->getQueryGrammar()->wrap($columnToDrop);
-            DB::table($roles)->whereNotNull($columnToDrop)->update([
+            $original = $this->database()->getQueryGrammar()->wrap($columnToDrop);
+            $this->database()->table($roles)->whereNotNull($columnToDrop)->update([
                 'context_type' => (new $this->legacyContextModel)->getMorphClass(),
-                'context_id' => DB::raw($original),
+                'context_id' => $this->database()->raw($original),
             ]);
         }
         $this->finishRoleScope($roles, $columnToDrop);

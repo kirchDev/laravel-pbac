@@ -13,6 +13,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use KirchDev\Pbac\PbacManager;
+use KirchDev\Pbac\Support\PbacConnection;
 use KirchDev\Pbac\Traits\HasRoles;
 
 abstract class RoleCommand extends Command
@@ -142,7 +143,12 @@ abstract class RoleCommand extends Command
             return null;
         }
 
-        $instance = new $class;
+        $instance = PbacConnection::bindImplicit(new $class);
+        if (! PbacConnection::matches($instance)) {
+            $this->components->error("Target model [{$class}] must use the PBAC connection.");
+
+            return null;
+        }
 
         $column = $this->option('column');
         $column = is_string($column) && $column !== '' ? $column : $instance->getKeyName();

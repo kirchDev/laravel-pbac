@@ -15,6 +15,7 @@ use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
 use KirchDev\Pbac\Support\DatabaseTransactions;
 use KirchDev\Pbac\Support\ModelIdentifier;
+use KirchDev\Pbac\Support\PbacConnection;
 use KirchDev\Pbac\Support\Target;
 use Throwable;
 
@@ -53,8 +54,13 @@ final class PbacAuthorizer implements Authorizer
     /** @param array<int|string, mixed> $arguments */
     private function inspectRecord(mixed $actor, string $ability, array $arguments, ?Model $record, ?BatchReads $batch = null): ?Decision
     {
-        $target = Target::identifier($record);
         $contexts = $this->manager->authorizationContexts();
+        if (($actor instanceof Model && ! PbacConnection::matches($actor))
+            || ! PbacConnection::storageMatches()) {
+            return $this->publishDecision($actor, $ability, $this->connectionMismatch($actor, $ability, $arguments, $contexts, $batch));
+        }
+
+        $target = Target::identifier($record);
         try {
             $activeIds = ModelIdentifier::index($contexts);
             $recordContexts = Target::contextIdentifiers($record);
@@ -164,7 +170,32 @@ final class PbacAuthorizer implements Authorizer
     {
         rescue(fn () => report($failure), report: false);
 
+        $unmanaged = $this->isUnmanaged($actor, $ability, $batch);
+        $trace = new DecisionTrace;
+
+        return $unmanaged
+            ? $this->invalidActorDecision($actor, $trace)
+            : Decision::deny('pbac.context_resolution_failed', $trace->add('context_resolution_failed'));
+    }
+
+    /**
+     * @param  array<int|string, mixed>  $arguments
+     * @param  list<Model>  $contexts
+     */
+    private function connectionMismatch(mixed $actor, string $ability, array $arguments, array $contexts, ?BatchReads $batch): ?Decision
+    {
         $unmanaged = config('pbac.gate.manage_existing_permissions_only', true)
+            && rescue(fn (): bool => $this->permission($ability, $batch) === null
+                && ! $this->policies->canDenyUnknownAbilityForUser($actor, $arguments, $contexts), false, report: false);
+
+        return $unmanaged
+            ? null
+            : Decision::deny('pbac.connection_mismatch', (new DecisionTrace)->add('connection_mismatch'));
+    }
+
+    private function isUnmanaged(mixed $actor, string $ability, ?BatchReads $batch): bool
+    {
+        return config('pbac.gate.manage_existing_permissions_only', true)
             && rescue(function () use ($actor, $ability, $batch): bool {
                 if ($this->permission($ability, $batch) !== null) {
                     return false;
@@ -174,12 +205,6 @@ final class PbacAuthorizer implements Authorizer
 
                 return ! $this->policies->hasAllPermissionsPolicyFor($actor, $entries);
             }, false, report: false);
-
-        $trace = new DecisionTrace;
-
-        return $unmanaged
-            ? $this->invalidActorDecision($actor, $trace)
-            : Decision::deny('pbac.context_resolution_failed', $trace->add('context_resolution_failed'));
     }
 
     private function invalidActorDecision(mixed $actor, DecisionTrace $trace): ?Decision
