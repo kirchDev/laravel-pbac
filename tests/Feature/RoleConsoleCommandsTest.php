@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schema;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\Project;
@@ -156,6 +158,45 @@ it('looks the target up by an explicit column', function () {
 
     expect($user->fresh()->hasRole('admin', global: true))->toBeTrue();
 });
+
+it('counts only exact matches in a custom identifier column', function () {
+    if (Schema::getConnection()->getDriverName() === 'sqlite') {
+        Schema::table('users', fn (Blueprint $table) => $table->string('name')->collation('NOCASE')->change());
+    }
+
+    $other = User::create(['name' => 'ALEX', 'email' => 'upper@example.test']);
+    User::create(['name' => 'alex', 'email' => 'lower@example.test']);
+    $user = User::create(['name' => 'Alex', 'email' => 'mixed@example.test']);
+    Role::findOrCreate('admin');
+    $options = ['role' => 'admin', '--global' => true, '--column' => 'name'];
+
+    $this->artisan('pbac:role:assign', $options + ['identifier' => 'aLex'])
+        ->expectsOutputToContain('No [')->assertFailed();
+    $this->artisan('pbac:role:assign', $options + ['identifier' => 'Alex'])->assertSuccessful();
+
+    expect($user->hasRole('admin', global: true))->toBeTrue()
+        ->and($other->hasRole('admin', global: true))->toBeFalse();
+});
+
+it('requires the exact string form of integer role-command keys', function (bool $contextKey) {
+    $user = pbacConsoleUser();
+    $context = projectContext(7);
+    $role = Role::findOrCreate('manager', $context);
+    $user->assignRole($role, context: $context);
+    $options = [
+        'identifier' => (string) $user->getKey(),
+        'role' => 'manager',
+        '--context-type' => Project::class,
+        '--context-id' => (string) $context->getKey(),
+    ];
+    $parameter = $contextKey ? '--context-id' : 'identifier';
+    $options[$parameter] = '0'.$options[$parameter];
+
+    $this->artisan('pbac:role:revoke', $options)
+        ->expectsOutputToContain($contextKey ? 'could not be found' : 'No [')->assertFailed();
+
+    expect($user->hasRole($role, context: $context))->toBeTrue();
+})->with(['target key' => false, 'context key' => true]);
 
 it('prefers the configured default model over the auth provider model', function () {
     config()->set('auth.providers.users.model', Project::class);

@@ -29,6 +29,50 @@ function grantRelationModels(string $direction): array
     return $direction === 'permissions' ? [$role, $permission] : [$permission, $role];
 }
 
+it('rejects top-level OR pivot filters on relationship writes', function (string $relationship, Closure $filter, Closure $write) {
+    [$role, $permission] = grantRelationModels('permissions');
+    [$relation, $column] = match ($relationship) {
+        'role grants' => [$role->permissions(), 'target_id'],
+        'permission grants' => [$permission->roles(), 'target_id'],
+        'role assignments' => [User::create(['name' => 'Alice', 'email' => 'alice@example.test'])->roles(), 'only_for_role_id'],
+    };
+
+    $filter($relation, $column);
+
+    expect($relation->get())->toBeEmpty()
+        ->and(fn () => $write($relation))->toThrow(InvalidArgumentException::class, 'OR pivot filters');
+})->with(['role grants', 'permission grants', 'role assignments'])->with([
+    'basic attach' => [fn ($relation, $column) => $relation->wherePivot($column, '=', 1, 'OR'), fn ($relation) => $relation->attach([], touch: false)],
+    'null attach' => [fn ($relation, $column) => $relation->orWherePivotNull($column), fn ($relation) => $relation->attach([], touch: false)],
+    'OR-connected closure detach' => [
+        fn ($relation, $column) => $relation->orWherePivot(fn ($query) => $query->whereNull($column)),
+        fn ($relation) => $relation->detach(touch: false),
+    ],
+    'negated range detach' => [fn ($relation, $column) => $relation->orWherePivotNotBetween($column, [1, 2]), fn ($relation) => $relation->detachOrFail([], false)],
+    'negated set sync' => [fn ($relation, $column) => $relation->orWherePivotNotIn($column, [1]), fn ($relation) => $relation->syncWithoutDetachingOrFail([])],
+    'null toggle' => [fn ($relation, $column) => $relation->orWherePivotNotNull($column), fn ($relation) => $relation->toggleOrFail([])],
+    'set update' => [fn ($relation, $column) => $relation->orWherePivotIn($column, [1]), fn ($relation) => $relation->updateExistingPivotOrFail(1, [])],
+    'range touch' => [fn ($relation, $column) => $relation->orWherePivotBetween($column, [1, 2]), fn ($relation) => $relation->touch()],
+]);
+
+it('rejects OR pivot filters before creating a related permission', function () {
+    $role = Role::findOrCreate('editor');
+    $relation = $role->permissions()->orWherePivotNull('condition');
+
+    expect(fn () => $relation->create(['name' => 'projects.export']))->toThrow(InvalidArgumentException::class, 'OR pivot filters')
+        ->and(Permission::query()->where('name', 'projects.export')->exists())->toBeFalse();
+});
+
+it('allows an OR inside an AND-connected pivot filter when detaching a grant', function () {
+    [$role, $permission] = grantRelationModels('permissions');
+    $role->permissions()->attach($permission, ['condition' => 'owns']);
+
+    $relation = $role->permissions()->wherePivot(fn ($query) => $query->where('condition', 'other')->orWhere('condition', 'owns'));
+
+    expect($relation->detach($permission))->toBe(1)
+        ->and($role->permissions()->get())->toBeEmpty();
+});
+
 it('preserves a guarded pivot’s restrictions through relationship grant writers', function (string $direction, string $writer) {
     [$parent, $related] = grantRelationModels($direction);
     $project = Project::create(['name' => 'Workspace']);
@@ -75,6 +119,34 @@ it('touches permissions only when givePermissionTo creates the grant', function 
     expect($permission->fresh()->updated_at->equalTo($touched))->toBeTrue();
 });
 
+it('rolls back a role rollout when a grant observer cancels the write', function () {
+    $permission = Permission::findOrCreate('projects.update');
+    GuardedRolePermission::creating(fn (): bool => false);
+
+    expect(fn () => DB::transaction(fn () => Role::findOrCreate('editor')->givePermissionTo($permission)))
+        ->toThrow(RuntimeException::class, 'Permission grant save was cancelled.');
+    expect(Role::query()->where('name', 'editor')->exists())->toBeFalse();
+});
+
+it('aborts a grant relation write when a dirty pivot update is cancelled', function (string $direction, string $writer) {
+    Schema::table('role_has_permissions', fn (Blueprint $table) => $table->string('note')->nullable());
+    [$parent, $related] = grantRelationModels($direction);
+    $kept = $related::findOrCreate('kept');
+    $relation = $parent->{$direction}()->withPivot('note');
+    $relation->attach($kept);
+    $relation->attach($related, ['note' => 'original']);
+    GuardedRolePermission::updating(fn (): bool => false);
+
+    $write = $writer === 'sync'
+        ? fn () => $relation->sync([$related->getKey() => ['note' => 'changed']])
+        : fn () => $relation->updateExistingPivot($related, ['note' => 'changed']);
+
+    expect($relation->updateExistingPivot($related, ['note' => 'original']))->toBe(0)
+        ->and($write)->toThrow(RuntimeException::class, 'Permission grant save was cancelled.')
+        ->and($relation->count())->toBe(2)
+        ->and($relation->whereKey($related->getKey())->sole()->pivot->note)->toBe('original');
+})->with(['permissions', 'roles'])->with(['sync', 'updateExistingPivot']);
+
 it('rejects a conflicting regrant without changing any grant or touched timestamp', function (string $direction, string $writer, ?string $original, ?string $requested) {
     [$parent, $related] = grantRelationModels($direction);
     $new = $related::findOrCreate('new');
@@ -110,6 +182,75 @@ it('syncs a grant for its own target when the related model already has a differ
         ->and($relation->{$writer}($records))->toBe(['attached' => [], 'detached' => [], 'updated' => []])
         ->and($relation->get()->pluck('pivot.condition')->sort()->values()->all())->toBe(['other', 'owns']);
 })->with(['permissions', 'roles'])->with(['sync', 'syncWithoutDetaching']);
+
+it('preserves targeted grants when syncing related IDs without attributes', function (string $direction, string $method) {
+    [$parent, $related] = grantRelationModels($direction);
+    $relation = $parent->{$direction}();
+    $first = Project::create(['name' => 'First']);
+    $second = Project::create(['name' => 'Second']);
+    $relation->attach($related, ['target_type' => $first->getMorphClass(), 'target_id' => $first->getKey(), 'condition' => 'owns']);
+    $relation->attach($related, ['target_type' => $second->getMorphClass(), 'target_id' => $second->getKey(), 'condition' => 'other']);
+
+    $changes = match ($method) {
+        'syncWithPivotValues', 'syncWithPivotValuesOrFail' => $relation->{$method}([$related->getKey()], []),
+        'sync' => $relation->sync([$related->getKey()]),
+        'syncOrFail' => $relation->syncOrFail($related),
+        default => $relation->{$method}([$related->getKey() => []]),
+    };
+
+    expect($changes)->toBe(['attached' => [], 'detached' => [], 'updated' => []])
+        ->and($relation->get()->pluck('pivot.condition')->sort()->values()->all())->toBe(['other', 'owns']);
+})->with(['permissions', 'roles'])->with([
+    'sync', 'syncOrFail', 'syncWithoutDetaching', 'syncWithoutDetachingOrFail', 'syncWithPivotValues', 'syncWithPivotValuesOrFail',
+]);
+
+it('syncs grant membership by related ID and adds an untargeted grant on explicit request', function (string $direction) {
+    [$parent, $kept] = grantRelationModels($direction);
+    $omitted = $kept::findOrCreate('omitted');
+    $relation = $parent->{$direction}();
+    $first = Project::create(['name' => 'First']);
+    $second = Project::create(['name' => 'Second']);
+    $relation->attach($kept, ['target_type' => $first->getMorphClass(), 'target_id' => $first->getKey()]);
+    $relation->attach($omitted, ['target_type' => $first->getMorphClass(), 'target_id' => $first->getKey()]);
+    $relation->attach($omitted, ['target_type' => $second->getMorphClass(), 'target_id' => $second->getKey()]);
+
+    expect($relation->syncWithPivotValues([$kept->getKey()], ['target_type' => null], detaching: false))
+        ->toBe(['attached' => [$kept->getKey()], 'detached' => [], 'updated' => []])
+        ->and($relation->count())->toBe(4)
+        ->and($relation->sync($kept))->toBe(['attached' => [], 'detached' => [$omitted->getKey()], 'updated' => []])
+        ->and($relation->get()->pluck('pivot.target_id')->all())->toEqualCanonicalizing([$first->getKey(), null]);
+})->with(['permissions', 'roles']);
+
+it('rejects ambiguous sync targets before writing any grants', function (string $direction) {
+    [$parent, $related] = grantRelationModels($direction);
+    $omitted = $related::findOrCreate('omitted');
+    $new = $related::findOrCreate('new');
+    $target = Project::create(['name' => 'Workspace']);
+    $relation = $parent->{$direction}();
+    $relation->attach($related, ['target_type' => $target->getMorphClass(), 'target_id' => $target->getKey()]);
+    $relation->attach($omitted);
+    $writes = [];
+    DB::listen(static function (QueryExecuted $query) use (&$writes) {
+        if (preg_match('/^\s*(insert|delete|update)\b/i', $query->sql)) {
+            $writes[] = $query->sql;
+        }
+    });
+
+    foreach ([
+        ['condition' => 'owns'],
+        ['target_id' => $target->getKey()],
+        ['target_type' => $target->getMorphClass()],
+        ['target_type' => $target->getMorphClass(), 'target_id' => null],
+        ['target_type' => null, 'target_id' => $target->getKey()],
+        ['target_id' => null],
+    ] as $attributes) {
+        expect(fn () => $relation->sync([$new->getKey() => [], $related->getKey() => $attributes]))
+            ->toThrow(InvalidArgumentException::class, 'target');
+    }
+
+    expect($writes)->toBe([])
+        ->and($relation->count())->toBe(2);
+})->with(['permissions', 'roles']);
 
 it('refuses to change the target of a selected grant', function (string $direction) {
     [$parent, $related] = grantRelationModels($direction);

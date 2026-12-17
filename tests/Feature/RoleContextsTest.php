@@ -8,10 +8,40 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use KirchDev\Pbac\Facades\Pbac;
+use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Models\Role;
 use KirchDev\Pbac\Tests\Fixtures\ContextOwnedProject;
 use KirchDev\Pbac\Tests\Fixtures\Project;
+use KirchDev\Pbac\Tests\Fixtures\Team;
 use KirchDev\Pbac\Tests\Fixtures\User;
+
+it('lists and checks permissions across many active contexts', function () {
+    config(['pbac.inheritance.holders' => [Team::class]]);
+
+    $actor = User::create(['name' => 'A', 'email' => 'a@example.test']);
+    $other = User::create(['name' => 'B', 'email' => 'b@example.test']);
+    $team = Team::create(['name' => 'Team']);
+    $contexts = array_map(projectContext(...), range(1, 1050));
+    $first = $contexts[0];
+    $late = $contexts[998]; // Project 999 sorts after the first 900 context keys.
+    $inactive = projectContext(1051);
+
+    $actor->assignRole(Role::findOrCreate('editor', $first)->givePermissionTo('z-edit'), context: $first);
+    $actor->assignRole(Role::findOrCreate('visitor')->givePermissionTo('visit'), global: true);
+    $actor->assignRole(Role::findOrCreate('member', $team), context: $team);
+    $team->assignRole(Role::findOrCreate('editor', $late)->givePermissionTo('a-edit')->givePermissionTo('visit'), context: $late);
+    $actor->assignRole(Role::findOrCreate('reader', $other)->givePermissionTo('read'), context: $other);
+    $actor->assignRole(Role::findOrCreate('reader', $actor)->givePermissionTo('wrong-type'), context: $actor);
+    $actor->assignRole(Role::findOrCreate('editor', $inactive)->givePermissionTo('inactive'), context: $inactive);
+
+    Pbac::setContext([...$contexts, $first, $other]);
+
+    expect($actor->permissionNames())->toBe(['a-edit', 'read', 'visit', 'z-edit'])
+        ->and($actor->can('z-edit'))->toBeTrue()
+        ->and($actor->can('a-edit'))->toBeTrue()
+        ->and($actor->can('inactive'))->toBeFalse()
+        ->and($actor->can('wrong-type'))->toBeFalse();
+});
 
 it('binds separate role definitions and permissions to each context', function () {
     $actor = User::create(['name' => 'A', 'email' => 'a@example.test']);
@@ -34,6 +64,20 @@ it('binds separate role definitions and permissions to each context', function (
         ->and(Pbac::inContext($second, fn () => $actor->can('edit')))->toBeFalse()
         ->and(Pbac::inContext($second, fn () => $actor->can('publish')))->toBeTrue()
         ->and($actor->can('visit'))->toBeTrue();
+});
+
+it('refreshes authorization in the active context after a role is deleted quietly', function () {
+    $actor = User::create(['name' => 'Alice', 'email' => 'alice@example.test']);
+    $project = projectContext(1);
+    $role = Role::findOrCreate('editor', $project)->givePermissionTo(Permission::findOrCreate('projects.update'));
+    $read = Role::findOrCreate('reader', $project)->givePermissionTo('projects.read');
+    $actor->assignRoles($role, $read, context: $project);
+    Pbac::setContext($project);
+
+    expect($actor->can('projects.update'))->toBeTrue();
+    $role->deleteQuietly();
+    expect($actor->can('projects.update'))->toBeFalse()
+        ->and($actor->can('projects.read'))->toBeTrue();
 });
 
 it('uses only global roles for records outside the active context, even after a cached check', function () {
