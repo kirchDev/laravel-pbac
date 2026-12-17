@@ -7,6 +7,7 @@ namespace KirchDev\Pbac\Console;
 use Illuminate\Console\Command;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
+use KirchDev\Pbac\Support\PbacConnection;
 
 final class MigrateFromSpatieCommand extends Command
 {
@@ -20,6 +21,7 @@ final class MigrateFromSpatieCommand extends Command
         {--team-column= : Spatie team column (defaults to permission.column_names.team_foreign_key or team_id)}
         {--guard= : Only migrate rows where guard_name matches this value (otherwise all guards are imported)}
         {--guard-prefix : Prefix permission and role names with "<guard>:" — useful when migrating multiple guards into the guard-less PBAC schema}
+        {--merge-guards : Allow roles from different guards to merge by name in a flat import}
         {--with-teams : Preserve team scope using the model supplied by --team-model}
         {--team-model= : Eloquent model class or morph alias for teams}
         {--collapse-direct-permissions : Materialise model_has_permissions as per-user roles named "user:<id>"}
@@ -89,7 +91,7 @@ final class MigrateFromSpatieCommand extends Command
     {
         $name = $this->option('connection');
 
-        return is_string($name) && $name !== '' ? DB::connection($name) : DB::connection();
+        return is_string($name) && $name !== '' ? DB::connection($name) : PbacConnection::get();
     }
 
     private function buildOptions(): SpatieMigrationOptions
@@ -132,6 +134,7 @@ final class MigrateFromSpatieCommand extends Command
                 'permission_pivot' => $this->stringConfig('permission.column_names.permission_pivot_key', 'permission_id', allowEmpty: false),
                 'model_morph' => $this->stringConfig('permission.column_names.model_morph_key', 'model_id', allowEmpty: false),
             ],
+            mergeGuards: (bool) $this->option('merge-guards'),
         );
     }
 

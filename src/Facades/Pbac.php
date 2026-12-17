@@ -9,6 +9,9 @@ use KirchDev\Pbac\PbacManager;
 
 /**
  * @method static \KirchDev\Pbac\Authorization\PolicyStore policies()
+ * @method static \Illuminate\Support\Collection<array-key, \KirchDev\Pbac\Decision\Decision|null> inspectMany(mixed $actor, string $ability, \Illuminate\Support\Collection<array-key, \Illuminate\Database\Eloquent\Model> $targets)
+ * @method static \KirchDev\Pbac\Authorization\PermissionCandidates permissionCandidates(?\Illuminate\Database\Eloquent\Model $actor, string $ability, string $contextType)
+ * @method static list<\KirchDev\Pbac\Support\ModelIdentifier> roleContexts(\Illuminate\Database\Eloquent\Model $actor, string $contextType)
  * @method static list<\Illuminate\Database\Eloquent\Model> currentContexts()
  * @method static void setContext(\Illuminate\Database\Eloquent\Model|list<\Illuminate\Database\Eloquent\Model>|null $context)
  * @method static mixed inContext(\Illuminate\Database\Eloquent\Model|list<\Illuminate\Database\Eloquent\Model>|null $context, \Closure $callback)

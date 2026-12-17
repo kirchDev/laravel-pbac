@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Gate;
+use KirchDev\Pbac\Contracts\Authorizer;
 use KirchDev\Pbac\Contracts\PermissionCondition;
 use KirchDev\Pbac\Facades\Pbac;
 use KirchDev\Pbac\Models\Permission;
@@ -12,6 +15,57 @@ use KirchDev\Pbac\Tests\Fixtures\ExampleAccessPolicy;
 use KirchDev\Pbac\Tests\Fixtures\Project;
 use KirchDev\Pbac\Tests\Fixtures\Team;
 use KirchDev\Pbac\Tests\Fixtures\User;
+
+it('skips a permanently deleted context restored by inContext', function () {
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $deleted = projectContext(1);
+    $surviving = Team::create(['name' => 'Team']);
+    $user->assignRole(Role::findOrCreate('reader', $deleted)->givePermissionTo('deleted'), context: $deleted);
+    $user->assignRole(Role::findOrCreate('reader', $surviving)->givePermissionTo('surviving'), context: $surviving);
+    $user->assignRole(Role::findOrCreate('reader')->givePermissionTo('global'), global: true);
+    Gate::define('native', fn (User $user) => true);
+    Pbac::setContext([$deleted, $surviving]);
+
+    expect($user->can('deleted'))->toBeTrue();
+    Pbac::inContext($surviving, fn () => $deleted->delete());
+
+    expect($user->can('native'))->toBeTrue()
+        ->and($user->can('deleted'))->toBeFalse()
+        ->and($user->can('surviving'))->toBeTrue()
+        ->and($user->can('global'))->toBeTrue()
+        ->and($user->permissionNames())->toBe(['global', 'surviving'])
+        ->and(Pbac::inspectMany($user, 'surviving', collect([new Project]))->first()?->allowed())->toBeTrue()
+        ->and(Pbac::currentContexts())->toContain($deleted);
+});
+
+it('reports an active context identity failure and retries even after a cached grant', function () {
+    $exceptions = Exceptions::fake();
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $team = Team::create(['name' => 'Team']);
+    $attributes = $team->getAttributes();
+    $user->assignRole(Role::findOrCreate('reader')->givePermissionTo('read'), global: true);
+    Gate::define('native', fn (User $user) => true);
+    Pbac::setContext($team);
+    expect($user->can('read'))->toBeTrue();
+
+    $team->setRawAttributes(['name' => 'Team'], sync: true);
+
+    expect(Gate::forUser($user)->inspect('read')->message())->toBe('pbac.context_resolution_failed')
+        ->and(Pbac::lastDecision()?->trace()->visible())->toBe([
+            ['step' => 'context_resolution_failed', 'context' => []],
+        ])
+        ->and($user->can('native'))->toBeTrue()
+        ->and(Pbac::inspectMany($user, 'read', collect([new Project]))->first()?->reason())->toBe('pbac.context_resolution_failed')
+        ->and($user->permissionNames())->toBe(['read']);
+    $exceptions->assertReportedCount(4);
+
+    config(['pbac.policies' => ['reader' => ExampleAccessPolicy::class]]);
+    Pbac::policies()->save('reader', 'users', allPermissions: true);
+    expect(Gate::forUser($user)->inspect('native')->message())->toBe('pbac.context_resolution_failed');
+
+    $team->setRawAttributes($attributes, sync: true);
+    expect($user->can('read'))->toBeTrue();
+});
 
 it('checks roles from any active context and keeps global grants available', function () {
     $user = User::create(['name' => 'Editor', 'email' => 'editor@example.test']);
@@ -27,13 +81,47 @@ it('checks roles from any active context and keeps global grants available', fun
         ->and($user->can('projects.view'))->toBeTrue();
 });
 
+it('evaluates a same-type role condition only for its own context record', function () {
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $team = Team::create(['name' => 'Team']);
+    $other = Team::create(['name' => 'Other team']);
+    $condition = new class implements PermissionCondition
+    {
+        /** @var list<Model> */
+        public array $records = [];
+
+        public function allows(Model $user, Model $permission, array $contexts, Model $record): bool
+        {
+            $this->records[] = $record;
+
+            return false;
+        }
+    };
+    config(['pbac.conditions' => ['record-check' => $condition::class]]);
+    app()->instance($condition::class, $condition);
+    $role = Role::findOrCreate('reader', $team)->givePermissionTo('read', when: 'record-check');
+    $user->assignRole($role, context: $team);
+
+    Pbac::inContext($team, function () use ($user, $team, $other, $condition): void {
+        $user->can('read', $team);
+        $user->can('read', $other);
+        expect($condition->records)->toBe([$team]);
+
+        $condition->records = [];
+        $decisions = Pbac::inspectMany($user, 'read', collect([$team, $other]));
+
+        expect($condition->records)->toBe([$team])
+            ->and($decisions->last()?->reason())->toBe('pbac.no_matching_role_permission');
+    });
+});
+
 it('limits scoped role grants to the intersection of active and record contexts', function () {
     $user = User::create(['name' => 'Editor', 'email' => 'editor@example.test']);
     $workspace = Project::create(['name' => 'Workspace']);
     $team = Team::unguarded(fn () => Team::create(['id' => $workspace->getKey(), 'name' => 'Team']));
     $foreign = Project::create(['name' => 'Foreign workspace']);
     $target = ContextOwnedProject::findOrFail(Project::create(['name' => 'Document'])->getKey());
-    $target->ownerContext = [$workspace, $foreign, $workspace];
+    $target->ownerContext = [$workspace, null, $foreign, $workspace];
     $user->assignRole(Role::findOrCreate('editor', $team)->givePermissionTo('team-only'), context: $team);
     $user->assignRole(Role::findOrCreate('editor', $workspace)->givePermissionTo('workspace-only'), context: $workspace);
     $user->assignRole(Role::findOrCreate('editor', $foreign)->givePermissionTo('foreign-only'), context: $foreign);
@@ -43,7 +131,7 @@ it('limits scoped role grants to the intersection of active and record contexts'
         expect($user->can('workspace-only', $target))->toBeTrue()
             ->and($user->can('team-only', $target))->toBeFalse()
             ->and($user->can('foreign-only', $target))->toBeFalse();
-        foreach ([[], null] as $owners) {
+        foreach ([[], null, [null]] as $owners) {
             $target->ownerContext = $owners;
             expect($user->can('workspace-only', $target))->toBeFalse()
                 ->and($user->can('read', $target))->toBeTrue();
@@ -59,6 +147,45 @@ it('denies a check when a record names an unsaved context with a matching key', 
     $user->assignRole(Role::findOrCreate('reader')->givePermissionTo('read'), global: true);
 
     expect(Pbac::inContext($workspace, fn () => $user->can('read', $target)))->toBeFalse();
+});
+
+it('reports failed target context resolution and retries after a cached grant', function () {
+    $exceptions = Exceptions::fake();
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $target = ContextOwnedProject::findOrFail(Project::create(['name' => 'Document'])->getKey());
+    $user->assignRole(Role::findOrCreate('reader')->givePermissionTo('read'), global: true);
+    expect($user->can('read', $target))->toBeTrue();
+
+    $target->contextFailure = $error = new RuntimeException('Unable to load owner');
+    $response = Gate::forUser($user)->inspect('read', $target);
+
+    expect($response->denied())->toBeTrue()
+        ->and($response->message())->toBe('pbac.context_resolution_failed')
+        ->and(Pbac::lastDecision()?->trace()->visible())->toBe([
+            ['step' => 'context_resolution_failed', 'context' => []],
+        ]);
+    $exceptions->assertReported(fn (RuntimeException $reported) => $reported === $error);
+    $exceptions->assertReportedCount(1);
+
+    $target->contextFailure = null;
+    expect($user->can('read', $target))->toBeTrue();
+});
+
+it('preserves unmanaged Gate fall-through after target context resolution fails', function () {
+    Exceptions::fake();
+    config(['pbac.policies' => ['reader' => ExampleAccessPolicy::class]]);
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $target = ContextOwnedProject::findOrFail(Project::create(['name' => 'Document'])->getKey());
+    $target->contextFailure = new RuntimeException('Unable to load owner');
+    Gate::define('native', fn (?User $user) => true);
+    $store = Pbac::policies();
+    $store->save('reader', 'guests', allPermissions: true);
+
+    expect($user->can('native', $target))->toBeTrue()
+        ->and(app(Authorizer::class)->inspect('invalid actor', 'native', [$target])?->reason())->toBe('pbac.actor_not_model');
+
+    $store->save('reader', 'users', allPermissions: true);
+    expect(Gate::forUser($user)->inspect('native', $target)->message())->toBe('pbac.context_resolution_failed');
 });
 
 it('checks active-only and record-only policy denials before granting access', function () {
@@ -207,13 +334,30 @@ it('deduplicates equivalent raw context attributes without querying or comparing
     }
 });
 
+it('treats equivalent contexts on different connections as one active scope', function () {
+    config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $team = Team::create(['name' => 'Team']);
+    $copy = (clone $team)->setConnection('other');
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $user->assignRole(Role::findOrCreate('reader', $team), context: $team);
+
+    foreach ([[$team, $copy], [$copy, $team]] as $contexts) {
+        Pbac::inContext($contexts, function () use ($user): void {
+            expect(Pbac::currentContexts())->toHaveCount(1)
+                ->and($user->hasRole('reader'))->toBeTrue();
+        });
+    }
+});
+
 it('rejects differing context copies before changing authorization scope', function (string $difference) {
+    config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
     $outer = Team::create(['name' => 'Outer team']);
     $team = Team::create(['name' => '1'])->refresh();
     $copy = match ($difference) {
         'unsaved edit' => (clone $team)->forceFill(['name' => 'Edited team']),
         'missing projected column' => Team::query()->select('id')->findOrFail($team->getKey()),
         'different raw type' => (clone $team)->forceFill(['name' => 1]),
+        'different connection and attributes' => (clone $team)->setConnection('other')->forceFill(['name' => 'Edited team']),
     };
     $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
     $user->assignRole(Role::findOrCreate('reader', $outer)->givePermissionTo('read'), context: $outer);
@@ -233,7 +377,7 @@ it('rejects differing context copies before changing authorization scope', funct
                 ->and($user->can('read'))->toBeTrue();
         }
     });
-})->with(['unsaved edit', 'missing projected column', 'different raw type']);
+})->with(['unsaved edit', 'missing projected column', 'different raw type', 'different connection and attributes']);
 
 it('requires a named scope for role changes and lookups with multiple active contexts', function () {
     $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);

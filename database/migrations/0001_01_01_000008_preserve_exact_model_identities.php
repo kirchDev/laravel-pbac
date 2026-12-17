@@ -6,14 +6,15 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
+use KirchDev\Pbac\Migrations\UsesPbacConnection;
 
 return new class extends Migration
 {
+    use UsesPbacConnection;
+
     public function up(): void
     {
-        $connection = DB::connection();
+        $connection = $this->database();
         if (! $connection instanceof MySqlConnection) {
             // The package's PostgreSQL and SQLite schemas already compare these identifiers exactly.
             return;
@@ -38,7 +39,7 @@ return new class extends Migration
 
         $changes = [];
         foreach ($identifiers as $table => $keys) {
-            foreach (Schema::getColumns($table) as $column) {
+            foreach ($this->schema()->getColumns($table) as $column) {
                 if (in_array($column['name'], $keys, true) && $column['collation'] !== null && $column['collation'] !== $collation) {
                     if (! preg_match('/^(var)?char\((\d+)\)$/D', $column['type'], $parts)) {
                         throw new RuntimeException("Convert the custom identity column {$table}.{$column['name']} to {$collation} before running this migration.");
@@ -53,13 +54,13 @@ return new class extends Migration
             if (! isset($changes[$parent]['id'])) {
                 continue;
             }
-            [$schema, $table] = Schema::getFacadeRoot()->parseSchemaAndTable($parent, true);
+            [$schema, $table] = $this->schema()->parseSchemaAndTable($parent, true);
             $references = $connection->select('SELECT TABLE_SCHEMA AS child_schema, TABLE_NAME AS child_table, COLUMN_NAME AS child_key
                 FROM information_schema.KEY_COLUMN_USAGE
                 WHERE REFERENCED_TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME = ? AND REFERENCED_COLUMN_NAME = ?', [$schema, $connection->getTablePrefix().$table, 'id']);
             foreach ($references as $reference) {
                 foreach ([$assignments, $grants] as $child) {
-                    [$childSchema, $childTable] = Schema::getFacadeRoot()->parseSchemaAndTable($child, true);
+                    [$childSchema, $childTable] = $this->schema()->parseSchemaAndTable($child, true);
                     if ($reference->child_schema === $childSchema && $reference->child_table === $connection->getTablePrefix().$childTable
                         && in_array($reference->child_key, $identifiers[$child], true)) {
                         continue 2;
@@ -78,8 +79,8 @@ return new class extends Migration
                 $childKey = $grammar->wrap("child.{$key}");
                 /** @var literal-string $parentId */
                 $parentId = $grammar->wrap('parent.id');
-                DB::table($child.' as child')->join($parent.' as parent', "child.{$key}", '=', 'parent.id')
-                    ->whereRaw("BINARY {$childKey} <> BINARY {$parentId}")->update(["child.{$key}" => DB::raw($parentId)]);
+                $this->database()->table($child.' as child')->join($parent.' as parent', "child.{$key}", '=', 'parent.id')
+                    ->whereRaw("BINARY {$childKey} <> BINARY {$parentId}")->update(["child.{$key}" => $this->database()->raw($parentId)]);
             }
         }
 
@@ -87,9 +88,9 @@ return new class extends Migration
         if ($connection->isMaria()) {
             foreach ($references as [$parent, $child, $key]) {
                 if (isset($changes[$parent]['id']) || isset($changes[$child][$key])) {
-                    foreach (Schema::getForeignKeys($child) as $foreign) {
+                    foreach ($this->schema()->getForeignKeys($child) as $foreign) {
                         if ($foreign['columns'] === [$key]) {
-                            Schema::table($child, fn (Blueprint $table) => $table->dropForeign($foreign['name']));
+                            $this->schema()->table($child, fn (Blueprint $table) => $table->dropForeign($foreign['name']));
                         }
                     }
                 }
@@ -97,9 +98,9 @@ return new class extends Migration
         }
 
         // MySQL requires both sides of a text FK to use the same collation.
-        Schema::withoutForeignKeyConstraints(function () use ($changes, $collation, $binaryStorage): void {
+        $this->schema()->withoutForeignKeyConstraints(function () use ($changes, $collation, $binaryStorage): void {
             foreach ($changes as $table => $columns) {
-                Schema::table($table, function (Blueprint $blueprint) use ($columns, $collation, $binaryStorage): void {
+                $this->schema()->table($table, function (Blueprint $blueprint) use ($columns, $collation, $binaryStorage): void {
                     foreach ($columns as $name => [$column, $length]) {
                         if ($binaryStorage) {
                             $definition = $blueprint->binary($name, $length * 4);
@@ -115,8 +116,8 @@ return new class extends Migration
         });
         if ($connection->isMaria()) {
             foreach ($references as [$parent, $child, $key]) {
-                if (! in_array([$key], array_column(Schema::getForeignKeys($child), 'columns'), true)) {
-                    Schema::table($child, fn (Blueprint $table) => $table->foreign($key)->references('id')->on($parent)->cascadeOnDelete());
+                if (! in_array([$key], array_column($this->schema()->getForeignKeys($child), 'columns'), true)) {
+                    $this->schema()->table($child, fn (Blueprint $table) => $table->foreign($key)->references('id')->on($parent)->cascadeOnDelete());
                 }
             }
         }
@@ -132,7 +133,7 @@ return new class extends Migration
             // MariaDB returns SQL, including the quotes on literals and the unquoted NULL keyword.
             $sql = '('.$default.')';
         } else {
-            [$schema, $name] = Schema::getFacadeRoot()->parseSchemaAndTable($table, true);
+            [$schema, $name] = $this->schema()->parseSchemaAndTable($table, true);
             $extra = $connection->scalar('SELECT EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?',
                 [$schema, $connection->getTablePrefix().$name, $column]);
             if (str_contains((string) $extra, 'DEFAULT_GENERATED')) {

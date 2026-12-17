@@ -18,6 +18,10 @@ native `Gate` integration and a request-scoped decision cache. Everything is con
 - Check through Laravel: `$user->can('posts.update')`, `Gate::allows(...)`, `Gate::inspect(...)`.
   PBAC answers via a `Gate::before` hook. Never read `model_has_roles` / `role_has_permissions`
   directly to decide access. Use `permissionNames()` to report role grants.
+- A login can implement `KirchDev\Pbac\Contracts\HasPbacActor` and return a persisted Eloquent
+  model from `pbacActor()`. PBAC resolves it once per Gate check and uses it for roles,
+  policies and conditions. Native Laravel checks keep the login user. Resolution failures
+  are reported to Laravel and appear as `pbac.actor_resolution_failed` when PBAC must decide.
 - Registered access policies run on every check, including for guests. A denial takes priority over
   any policy allowance or role grant, including denials scoped to a context that is only active
   or only named by the record. For an ability without a `Permission` row, only denials from
@@ -27,8 +31,9 @@ native `Gate` integration and a request-scoped decision cache. Everything is con
 ## Model contexts
 - Use `Pbac::inContext([$team, $project], fn () => $user->can('posts.update', $post))` for one block. Both `inContext()` and `setContext()` accept a model, a list of models or `null`. Each change resets the decision cache.
 - Create scoped roles with the persisted context model, for example `$roleModel::findOrCreate('editor', $project)`. When several contexts are active, pass one explicitly for changes to assignments and for `hasRole()`. Pass `global: true` to select global roles.
-- Implement `KirchDev\Pbac\Contracts\HasPbacContext` on records that have owning contexts. Return one model or a list from `pbacContext()`. Scoped role grants and policy allowances require a matching active and record context. An empty list or `null` leaves global grants available.
-- Conditions and policies receive the full active context list. `Pbac::currentContexts()` returns that list and `permissionNames()` reports untargeted role grants across active contexts and globally.
+- Implement `KirchDev\Pbac\Contracts\HasPbacContext` on records that have owning contexts. Return one persisted model, a list of persisted models and optional `null` entries, or `null` from `pbacContext()`. Scoped role grants and policy allowances require a matching active and record context. PBAC skips `null` entries and leaves global grants available when the record has no owners.
+- A failure identifying an active context or resolving a target's owners denies a managed check with `pbac.context_resolution_failed` and goes through Laravel's exception reporting. Eager-load owner relations before checking a collection with strict lazy loading enabled.
+- Policies, conditions and `permissionNames()` use active contexts whose Eloquent `exists` flag is true. `Pbac::currentContexts()` returns the original list. An unsaved target has no identity for targeted grants and still reaches policies, conditions and `pbacContext()`.
 
 ## Extending it
 - Resolve the models through `config('pbac.models.role')`, `...permission`, `...role_assignment`,

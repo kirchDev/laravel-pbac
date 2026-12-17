@@ -118,6 +118,7 @@ function expectKeysToAuthorize(string $modelType, string $targetType): void
 {
     createHostTables($modelType, $targetType);
     [$users, $teams] = $modelType === 'id' ? [User::class, Team::class] : [StringKeyUser::class, StringKeyTeam::class];
+    config(['pbac.inheritance.holders' => [$teams]]);
     $projects = $targetType === 'id' ? Project::class : StringKeyProject::class;
     $user = createWithKey($users, $modelType, 51);
     $team = createWithKey($teams, $modelType, 52);
@@ -158,6 +159,33 @@ it('migrates a fresh database', function (string $primary, string $model, string
 
     expectKeysToAuthorize($model, $target);
 })->with('key types');
+
+it('cleans up targeted grants when holder and target keys use different types', function (string $modelType, string $targetType) {
+    configureKeyTypes('id', $modelType, $targetType);
+    config([
+        'pbac.table_names.role_has_permissions' => 'custom_grants',
+        'pbac.column_names.target_morph_key' => 'target_key',
+    ]);
+    $this->migratePackageMigrations();
+    createHostTables($modelType, $targetType);
+
+    $holder = createWithKey($modelType === 'id' ? Team::class : StringKeyTeam::class, $modelType, 51);
+    $targetClass = $targetType === 'id' ? Team::class : StringKeyTeam::class;
+    $target = new $targetClass;
+    $target->setTable('projects')->forceFill(['id' => keyOfType($targetType, 53)])->save();
+    $role = Role::findOrCreate('reader')->givePermissionTo('read', $target);
+    $holder->assignRole($role, global: true);
+
+    $holder->delete();
+    expect($holder->roles()->count())->toBe(0)
+        ->and($role->hasPermissionTo('read', $target))->toBeTrue();
+
+    $target->delete();
+    expect($role->hasPermissionTo('read', $target))->toBeFalse();
+})->with([
+    'integer holders and UUID targets' => ['id', 'uuid'],
+    'UUID holders and integer targets' => ['uuid', 'id'],
+]);
 
 it('upgrades a 0.7 database', function (string $primary, string $model, string $target) {
     configureKeyTypes($primary, $model, $target);

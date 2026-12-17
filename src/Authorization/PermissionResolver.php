@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Model;
 use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Models\Permission;
 use KirchDev\Pbac\Support\DatabaseTransactions;
+use KirchDev\Pbac\Support\PbacConnection;
+use KirchDev\Pbac\Support\PermissionName;
 use WeakMap;
 
 /**
@@ -35,14 +37,16 @@ final class PermissionResolver implements Resettable
     {
         /** @var class-string<Model> $permissionModel */
         $permissionModel = config('pbac.models.permission');
-        $query = $permissionModel::query();
+        $model = new $permissionModel;
+        PbacConnection::assertMatches($model);
+        $query = $model->newQuery();
         $connection = $query->getConnection();
         $cacheable = ! DatabaseTransactions::active();
         if ($cacheable && array_key_exists($ability, $this->resolved[$connection] ?? [])) {
             return $this->resolved[$connection][$ability];
         }
 
-        $permission = $query->useWritePdo()->where('name', $ability)->first();
+        $permission = PermissionName::find($query->useWritePdo(), $ability);
 
         if ($cacheable) {
             $this->resolved[$connection] ??= [];
