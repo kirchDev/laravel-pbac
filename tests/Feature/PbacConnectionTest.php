@@ -162,6 +162,29 @@ it('requires the resolved PBAC connection even when another connection has the s
         ->and($holder->hasRole($role, global: true))->toBeTrue();
 })->with([false, true]);
 
+it('hydrates holders on the configured connection when a copied configuration has a distinct name', function () {
+    $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $holder->assignRole(Role::findOrCreate('reader')->givePermissionTo('records.read'), global: true);
+
+    config(['database.connections.other' => array_replace(DB::connection()->getConfig(), [
+        'name' => 'other',
+        'driver' => 'sqlite',
+        'database' => ':memory:',
+    ])]);
+    Schema::connection('other')->create('users', function (Blueprint $table): void {
+        $table->id();
+        $table->string('name');
+        $table->string('email');
+    });
+    User::on('other')->create(['name' => 'Other reader', 'email' => 'other@example.test']);
+
+    $other = User::on('other')->findOrFail($holder->getKey());
+
+    expect($other->getConnection())->toBe(DB::connection('other'))
+        ->and($other->can('records.read'))->toBeFalse()
+        ->and(Pbac::lastDecision()?->reason())->toBe('pbac.connection_mismatch');
+});
+
 it('rejects eager loading roles for mixed-connection holders in either order', function (bool $otherFirst) {
     config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
     $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
