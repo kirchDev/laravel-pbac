@@ -134,7 +134,10 @@ it('skips condition lookup without a record and continues when a registered clas
 });
 
 it('checks an inherited conditional grant for the member and tolerates a failing condition', function () {
-    config(['pbac.conditions' => ['project-editor' => ProjectEditorCondition::class]]);
+    config([
+        'pbac.conditions' => ['project-editor' => ProjectEditorCondition::class],
+        'pbac.inheritance.holders' => [Team::class],
+    ]);
     $actor = User::create(['name' => 'Alice', 'email' => 'alice@example.test']);
     $team = Team::create(['name' => 'Engineering']);
     $record = Project::create(['name' => 'Alice']);

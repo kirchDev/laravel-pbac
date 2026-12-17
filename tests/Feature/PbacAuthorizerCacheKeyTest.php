@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use KirchDev\Pbac\Authorization\PbacAuthorizer;
 use KirchDev\Pbac\Models\Permission;
@@ -41,4 +42,66 @@ it('reuses a cached decision instead of re-running the underlying query', functi
 
     expect($second->allowed())->toBeTrue()
         ->and($queries)->toBeEmpty();
+});
+
+it('keeps decisions on the connection that reads the role assignments', function () {
+    $actor = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    Permission::findOrCreate('posts.view');
+
+    config(['database.connections.decision_cache' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $otherActor = DB::usingConnection('decision_cache', function () use ($actor) {
+        $this->restoreBaselineSchema();
+        Permission::findOrCreate('posts.view');
+
+        return User::query()->forceCreate($actor->only(['id', 'name', 'email']));
+    });
+
+    $authorizer = app(PbacAuthorizer::class);
+    $inspect = fn () => $authorizer->inspect($actor, 'posts.view');
+    $inspectOther = fn () => $authorizer->inspect($otherActor, 'posts.view');
+    $first = $inspect();
+    $second = DB::usingConnection('decision_cache', $inspectOther);
+
+    expect($first?->allowed())->toBeFalse()
+        ->and($second?->allowed())->toBeFalse()
+        ->and($second)->not->toBe($first)
+        ->and(DB::usingConnection('decision_cache', $inspectOther))->toBe($second)
+        ->and(DB::usingConnection('decision_cache', $inspect)?->reason())->toBe('pbac.connection_mismatch')
+        ->and($inspect())->toBe($first);
+
+    DB::purge('decision_cache');
+    DB::usingConnection('decision_cache', function () use ($inspectOther) {
+        $this->restoreBaselineSchema();
+        expect($inspectOther())->toBeNull();
+    });
+    expect($inspect())->toBe($first);
+});
+
+it('distinguishes actor types and keys that contain colons', function () {
+    $actor = function (string $type, string $key): Model {
+        $model = new class extends Model
+        {
+            protected $keyType = 'string';
+
+            public string $morphType;
+
+            public function getMorphClass(): string
+            {
+                return $this->morphType;
+            }
+        };
+
+        $model->morphType = $type;
+
+        return $model->setRawAttributes(['id' => $key], true);
+    };
+
+    config(['pbac.gate.manage_existing_permissions_only' => false]);
+    $authorizer = app(PbacAuthorizer::class);
+    $first = $authorizer->inspect($actor('team:member', '1'), 'posts.view');
+    $second = $authorizer->inspect($actor('team', 'member:1'), 'posts.view');
+
+    expect($first?->reason())->toBe('pbac.permission_not_found')
+        ->and($second?->reason())->toBe('pbac.permission_not_found')
+        ->and($second)->not->toBe($first);
 });

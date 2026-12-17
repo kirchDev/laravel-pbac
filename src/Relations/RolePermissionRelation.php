@@ -23,6 +23,7 @@ use RuntimeException;
  */
 class RolePermissionRelation extends BelongsToMany
 {
+    use LocksPivotReads;
     use RejectsOrPivotWrites;
 
     /** @use ValidatesMorphKeys<TRelated, TGrant> */
@@ -52,7 +53,8 @@ class RolePermissionRelation extends BelongsToMany
         $this->assertNoOrPivotFilters();
         $this->assertValidMorphFilter('target');
         $records = $this->formatAttachRecords($this->parseIds($ids), $attributes);
-        $this->parent->getConnection()->transaction(fn () => $this->saveGrants($records, $touch));
+
+        $this->withLockedPivotReads(fn () => $this->saveGrants($records, $touch));
     }
 
     /** @param array<string, mixed> $attributes */
@@ -87,7 +89,7 @@ class RolePermissionRelation extends BelongsToMany
     {
         $this->validateRecords($ids);
 
-        return $this->parent->getConnection()->transaction(function () use ($ids, $detaching): array {
+        return $this->withLockedPivotReads(function () use ($ids, $detaching): array {
             $records = $this->formatRecordsList($this->parseIds($ids));
             if ($records === [] && ! $detaching) {
                 return ['attached' => [], 'detached' => [], 'updated' => []];
@@ -154,7 +156,7 @@ class RolePermissionRelation extends BelongsToMany
     {
         $this->validateRecords($ids);
 
-        return $this->parent->getConnection()->transaction(fn () => parent::toggle($ids, $touch));
+        return $this->withLockedPivotReads(fn () => parent::toggle($ids, $touch));
     }
 
     /** @return array<array-key, mixed> */
@@ -209,12 +211,13 @@ class RolePermissionRelation extends BelongsToMany
         $this->assertTargetAttribute($attributes);
     }
 
-    public function detach($ids = null, $touch = true)
+    public function detach($ids = null, $touch = true): int
     {
         $this->assertNoOrPivotFilters();
         $this->assertValidMorphFilter('target');
+        PbacConnection::assertModelArguments($ids);
 
-        return parent::detach($ids, $touch);
+        return $this->withLockedPivotReads(fn () => parent::detach($ids, $touch));
     }
 
     private function assertUnfiltered(): void
@@ -250,9 +253,15 @@ class RolePermissionRelation extends BelongsToMany
     /** @param array<string, mixed> $attributes */
     public function updateExistingPivot($id, array $attributes, $touch = true): int
     {
-        $this->assertNoOrPivotFilters();
-        $this->assertValidMorphFilter('target');
-        $this->assertTargetAttribute($attributes);
+        $this->validateMorphWrite($attributes);
+        PbacConnection::assertModelArguments($id);
+
+        return $this->withLockedPivotReads(fn () => $this->updateExistingGrant($id, $attributes, $touch));
+    }
+
+    /** @param array<string, mixed> $attributes */
+    private function updateExistingGrant(mixed $id, array $attributes, bool $touch): int
+    {
         $rows = $this->newPivotStatementForId($id)->limit(2)->get();
         if ($rows->isEmpty()) {
             return 0;

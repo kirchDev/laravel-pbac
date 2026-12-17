@@ -18,6 +18,7 @@ use KirchDev\Pbac\Relations\RoleAssignmentRelation;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\MorphKey;
 use KirchDev\Pbac\Support\PbacConnection;
+use KirchDev\Pbac\Support\RoleAssignmentLock;
 
 /**
  * @template TRoleModel of Role = Role
@@ -64,7 +65,7 @@ trait HasRoles
                 }
             });
             $connection->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))
-                ->where('holder', self::assignmentLockKey($type, $id))->delete();
+                ->where('holder', RoleAssignmentLock::key($type, $id))->delete();
             $removedPolicies = $connection->table(config('pbac.table_names.policies', 'policies'))
                 ->where('context_type', $type)->where('context_id', (string) $id)->delete();
             if ($removedPolicies > 0) {
@@ -211,12 +212,8 @@ trait HasRoles
         $connection = PbacConnection::get();
         $id = $this->getKeyForSaveQuery();
         MorphKey::assertHolder($id, $connection);
-        $connection->transaction(function () use ($connection, $change, $id): void {
-            // Updating a PBAC-owned row versions the whole set, even when it was empty in an older snapshot.
-            $connection->table(config('pbac.table_names.assignment_locks', 'pbac_assignment_locks'))->upsert(
-                ['holder' => self::assignmentLockKey($this->getMorphClass(), $id)], ['holder'], ['holder']
-            );
-            $this->newModelQuery()->whereKey($id)->lockForUpdate()->firstOrFail([$this->getKeyName()]);
+        $connection->transaction(function () use ($change, $id): void {
+            RoleAssignmentLock::acquire($this, $id);
             $change();
         });
         $this->resetPbacDecisionCache();
@@ -230,11 +227,6 @@ trait HasRoles
         $this->roles();
         unset($arguments['context']);
         PbacConnection::assertModelArguments($arguments);
-    }
-
-    private static function assignmentLockKey(string $type, mixed $id): string
-    {
-        return hash('sha256', $type."\0".(string) $id);
     }
 
     public function hasRole(Role|string|int $role, bool $global = false, ?Model $context = null): bool

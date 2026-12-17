@@ -118,6 +118,7 @@ function expectKeysToAuthorize(string $modelType, string $targetType): void
 {
     createHostTables($modelType, $targetType);
     [$users, $teams] = $modelType === 'id' ? [User::class, Team::class] : [StringKeyUser::class, StringKeyTeam::class];
+    config(['pbac.inheritance.holders' => [$teams]]);
     $projects = $targetType === 'id' ? Project::class : StringKeyProject::class;
     $user = createWithKey($users, $modelType, 51);
     $team = createWithKey($teams, $modelType, 52);

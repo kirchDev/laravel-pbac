@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace KirchDev\Pbac\Relations;
 
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use KirchDev\Pbac\Models\RoleAssignment;
@@ -14,6 +16,7 @@ use KirchDev\Pbac\Relations\Concerns\ValidatesMorphKeys;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\MorphKey;
 use KirchDev\Pbac\Support\PbacConnection;
+use KirchDev\Pbac\Support\RoleAssignmentLock;
 use RuntimeException;
 
 /**
@@ -27,6 +30,9 @@ use RuntimeException;
  */
 class RoleAssignmentRelation extends MorphToMany
 {
+    use LocksPivotReads {
+        newPivotQuery as private newPivotQueryWithLock;
+    }
     use RejectsOrPivotWrites;
 
     /** @use ValidatesMorphKeys<TRelated, TAssignment> */
@@ -83,13 +89,13 @@ class RoleAssignmentRelation extends MorphToMany
             ->where($this->getQualifiedMorphTypeName(), $this->morphClass);
     }
 
-    public function newPivotQuery()
+    public function newPivotQuery(): QueryBuilder
     {
         if (! MorphKey::fitsHolder($this->parent->getAttribute($this->parentKey), $this->related->getConnection())) {
             return $this->newPivotStatement()->whereRaw('1 = 0');
         }
 
-        return parent::newPivotQuery();
+        return $this->newPivotQueryWithLock();
     }
 
     /** @param array<string, mixed> $attributes */
@@ -99,7 +105,9 @@ class RoleAssignmentRelation extends MorphToMany
         $this->assertHolder();
         PbacConnection::assertModelArguments($ids);
 
-        $this->parent->getConnection()->transaction(fn () => parent::attach($ids, $attributes, $touch));
+        $this->writeAssignments(function () use ($ids, $attributes, $touch): void {
+            parent::attach($ids, $attributes, $touch);
+        });
     }
 
     /** @param array<string, mixed> $attributes */
@@ -112,44 +120,59 @@ class RoleAssignmentRelation extends MorphToMany
         }
     }
 
-    public function detach($ids = null, $touch = true)
+    public function detach($ids = null, $touch = true): int
     {
         $this->assertNoOrPivotFilters();
         $this->assertHolder();
+        PbacConnection::assertModelArguments($ids);
 
-        return parent::detach($ids, $touch);
+        return $this->writeAssignments(fn () => parent::detach($ids, $touch));
     }
 
     /**
      * @param  Collection<array-key, mixed>|Model|array<array-key, mixed>|int|string  $ids
      * @return array{attached: array<int, mixed>, detached: array<int, mixed>, updated: array<int, mixed>}
      */
-    public function sync($ids, $detaching = true)
+    public function sync($ids, $detaching = true): array
     {
         $this->assertNoOrPivotFilters();
         $this->assertHolder();
         $this->formatAttachRecords($this->parseIds($ids), []);
 
-        return $this->parent->getConnection()->transaction(fn () => parent::sync($ids, $detaching));
+        return $this->writeAssignments(fn () => parent::sync($ids, $detaching));
     }
 
     /** @return array<string, mixed> */
-    public function toggle($ids, $touch = true)
+    public function toggle($ids, $touch = true): array
     {
         $this->assertNoOrPivotFilters();
         $this->assertHolder();
         $this->formatAttachRecords($this->parseIds($ids), []);
 
-        return $this->parent->getConnection()->transaction(fn () => parent::toggle($ids, $touch));
+        return $this->writeAssignments(fn () => parent::toggle($ids, $touch));
     }
 
     /** @param array<string, mixed> $attributes */
-    public function updateExistingPivot($id, array $attributes, $touch = true)
+    public function updateExistingPivot($id, array $attributes, $touch = true): int
     {
         $this->validateMorphWrite($attributes);
         $this->assertIdentity($this->parseId($id), $attributes);
 
-        return parent::updateExistingPivot($id, $attributes, $touch);
+        return $this->writeAssignments(fn () => parent::updateExistingPivot($id, $attributes, $touch));
+    }
+
+    /** @param array<string, mixed> $attributes */
+    protected function updateExistingPivotUsingCustomClass($id, array $attributes, $touch): int
+    {
+        $row = $this->newPivotStatementForId($id)->first();
+        $pivot = $row === null ? null : $this->newExistingPivot((array) $row);
+        $updated = $pivot !== null && $pivot->fill($attributes)->isDirty() && $pivot->save() && $pivot->wasChanged();
+
+        if ($touch) {
+            $this->touchIfTouching();
+        }
+
+        return (int) $updated;
     }
 
     /**
@@ -191,6 +214,22 @@ class RoleAssignmentRelation extends MorphToMany
     {
         $this->assertValidMorphFilter('holder');
         MorphKey::assertHolder($this->parent->getAttribute($this->parentKey), $this->related->getConnection());
+    }
+
+    /**
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $write
+     * @return TResult
+     */
+    private function writeAssignments(Closure $write): mixed
+    {
+        return $this->withLockedPivotReads($write, function (): void {
+            $id = $this->parent->getRawOriginal($this->parent->getKeyName()) ?? $this->parent->getKey();
+            if ($id !== null) {
+                RoleAssignmentLock::acquire($this->parent, $id);
+            }
+        });
     }
 
     /** @param array<string, mixed> ...$attributeSets */

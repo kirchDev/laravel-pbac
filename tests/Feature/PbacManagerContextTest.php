@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\DB;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Facades\Pbac;
@@ -30,15 +31,20 @@ it('restores nested scoped and global contexts even when a callback throws', fun
 it('resets the decision cache when entering and exiting the scope', function () {
     $pbac = app(PbacManager::class);
     $cache = app(DecisionCache::class);
+    $connection = DB::connection();
+    config(['database.connections.other_cache' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $other = DB::connection('other_cache');
 
-    $cache->put('before-enter', Decision::allow('seeded'));
-    $insideHadEntry = null;
+    $cache->put($connection, 'before-enter', Decision::allow('seeded'));
+    $cache->put($other, 'before-enter', null);
 
-    $pbac->inContext(projectContext(1), function () use ($cache, &$insideHadEntry): void {
-        $insideHadEntry = $cache->has('before-enter');
-        $cache->put('inside-scope', Decision::allow('mid'));
+    $pbac->inContext(projectContext(1), function () use ($cache, $connection, $other): void {
+        expect($cache->has($connection, 'before-enter'))->toBeFalse()
+            ->and($cache->has($other, 'before-enter'))->toBeFalse();
+        $cache->put($connection, 'inside-scope', Decision::allow('mid'));
+        $cache->put($other, 'inside-scope', null);
     });
 
-    expect($insideHadEntry)->toBeFalse()
-        ->and($cache->has('inside-scope'))->toBeFalse();
+    expect($cache->has($connection, 'inside-scope'))->toBeFalse()
+        ->and($cache->has($other, 'inside-scope'))->toBeFalse();
 });
