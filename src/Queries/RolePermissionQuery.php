@@ -282,16 +282,48 @@ final class RolePermissionQuery
             return $query->whereRaw('1 = 0');
         }
 
-        return $query->where(function (QueryBuilder $holders) use ($actor, $id, $includeInherited, $modelKey, $connection): void {
+        $inheritableTypes = $includeInherited ? $this->inheritableHolderTypes() : [];
+
+        return $query->where(function (QueryBuilder $holders) use ($actor, $id, $modelKey, $inheritableTypes, $connection): void {
             $holders->where(function (QueryBuilder $direct) use ($actor, $id, $modelKey): void {
                 $direct->where('model_roles.model_type', $actor->getMorphClass())
                     ->where("model_roles.{$modelKey}", $id);
             });
 
-            if ($includeInherited) {
-                $holders->orWhereExists($this->directMembershipsInHolder($actor, $id, $connection));
+            if ($inheritableTypes !== []) {
+                $holders->orWhere(function (QueryBuilder $inherited) use ($actor, $id, $inheritableTypes, $connection): void {
+                    $inherited->whereIn('model_roles.model_type', $inheritableTypes)
+                        ->whereExists($this->directMembershipsInHolder($actor, $id, $connection));
+                });
             }
         });
+    }
+
+    /** @return list<string> */
+    private function inheritableHolderTypes(): array
+    {
+        $holders = config('pbac.inheritance.holders');
+        if (! is_array($holders) || ! array_is_list($holders)) {
+            return [];
+        }
+
+        $types = [];
+        foreach ($holders as $holder) {
+            if (! is_string($holder) || $holder === '') {
+                return [];
+            }
+
+            try {
+                $class = Relation::getMorphedModel($holder) ?? $holder;
+                if (is_subclass_of($class, Model::class)) {
+                    $types[] = (new $class)->getMorphClass();
+                }
+            } catch (Throwable) {
+                // An unresolvable entry cannot opt a holder into inheritance.
+            }
+        }
+
+        return array_values(array_unique($types));
     }
 
     private function directMembershipsInHolder(Model $actor, mixed $id, Connection $connection): QueryBuilder
