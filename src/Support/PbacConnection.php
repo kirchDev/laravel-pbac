@@ -32,7 +32,7 @@ final class PbacConnection
     public static function matches(Model $model): bool
     {
         try {
-            return $model->getConnection()->getName() === self::get()->getName();
+            return $model->getConnection() === self::get();
         } catch (InvalidArgumentException) {
             return false;
         }
@@ -45,9 +45,9 @@ final class PbacConnection
         }
     }
 
-    public static function assertName(Model $model, ?string $name): void
+    public static function assertConnection(Model $model, Connection $connection): void
     {
-        if ($name !== self::get()->getName()) {
+        if ($connection !== self::get()) {
             self::reject($model);
         }
     }

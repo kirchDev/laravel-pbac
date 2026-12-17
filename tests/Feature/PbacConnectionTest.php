@@ -79,6 +79,42 @@ it('preserves the holder when a permanent delete is rejected on another connecti
         ->and(User::on('other')->find($holder->getKey()))->not->toBeNull();
 });
 
+it('requires the resolved PBAC connection even when another connection has the same name', function (bool $useWriteConnection) {
+    $default = DB::getDefaultConnection();
+    config(['database.connections.other' => [
+        'name' => $default,
+        'driver' => 'sqlite',
+        'database' => ':memory:',
+    ]]);
+    $connection = $useWriteConnection ? $default.'::write' : 'other';
+    $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $role = Role::findOrCreate('reader')->givePermissionTo('records.read');
+    $holder->assignRole($role, global: true);
+
+    expect($holder->can('records.read'))->toBeTrue()
+        ->and(User::on($default)->findOrFail($holder->getKey())->can('records.read'))->toBeTrue();
+
+    $foreign = (new User)->setConnection($connection);
+    expect($foreign->can('records.read'))->toBeFalse()
+        ->and(Pbac::lastDecision()?->reason())->toBe('pbac.connection_mismatch')
+        ->and(fn () => $foreign->roles())->toThrow(InvalidArgumentException::class, 'PBAC connection')
+        ->and(fn () => Role::on($connection))->toThrow(InvalidArgumentException::class, 'PBAC connection')
+        ->and(fn () => Permission::on($connection))->toThrow(InvalidArgumentException::class, 'PBAC connection');
+
+    Schema::connection('other')->create('users', function (Blueprint $table): void {
+        $table->id();
+        $table->string('name');
+        $table->string('email');
+    });
+    $foreign = (new User(['name' => 'Foreign', 'email' => 'foreign@example.test']))->setConnection('other');
+    $foreign->save();
+
+    expect(fn () => $foreign->delete())->toThrow(InvalidArgumentException::class, 'PBAC connection')
+        ->and(User::on('other')->whereKey($foreign->getKey())->exists())->toBeTrue()
+        ->and($holder->fresh())->not->toBeNull()
+        ->and($holder->hasRole($role, global: true))->toBeTrue();
+})->with([false, true]);
+
 it('rejects eager loading roles for mixed-connection holders in either order', function (bool $otherFirst) {
     config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
     $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);

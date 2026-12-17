@@ -18,7 +18,7 @@ trait UsesPbacConnection
     {
         $connection = parent::getConnection();
 
-        PbacConnection::assertName($this, $connection->getName());
+        PbacConnection::assertConnection($this, $connection);
 
         return $connection;
     }
