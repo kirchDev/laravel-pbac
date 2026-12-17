@@ -29,6 +29,14 @@ class RolePermissionRelation extends BelongsToMany
     /** @use ValidatesMorphKeys<TRelated, TGrant> */
     use ValidatesMorphKeys;
 
+    /** @param list<TParent> $models */
+    public function addEagerConstraints(array $models): void
+    {
+        PbacConnection::assertModelArguments($models);
+
+        parent::addEagerConstraints($models);
+    }
+
     /**
      * @param  array<string, mixed>  $attributes
      * @return array<string, mixed>

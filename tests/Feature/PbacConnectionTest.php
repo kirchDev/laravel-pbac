@@ -90,6 +90,55 @@ it('rejects eager loading roles for mixed-connection holders in either order', f
         ->and($other->relationLoaded('roles'))->toBeFalse();
 })->with([false, true]);
 
+it('rejects eager loading mixed-connection role and permission models with matching keys', function (string $relation, bool $otherFirst) {
+    config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $permission = Permission::findOrCreate('records.read');
+    $role = Role::findOrCreate('reader')->givePermissionTo($permission);
+    $model = $relation === 'permissions' ? $role : $permission;
+    $other = (clone $model)->setConnection('other');
+    $models = new Collection($otherFirst ? [$other, $model] : [$model, $other]);
+
+    expect(fn () => $models->load($relation))->toThrow(InvalidArgumentException::class, 'PBAC connection')
+        ->and($model->relationLoaded($relation))->toBeFalse()
+        ->and($other->relationLoaded($relation))->toBeFalse();
+})->with(['permissions', 'roles'])->with([false, true]);
+
+it('rejects a late connection mismatch before saving any model in a relation batch', function (string $path, string $method) {
+    config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $role = Role::findOrCreate('reader');
+    $permission = Permission::findOrCreate('records.read');
+    if ($path === 'holder.roles') {
+        $role->givePermissionTo($permission);
+    } else {
+        $holder->assignRole($role, global: true);
+    }
+
+    config(['pbac.connection' => 'other']);
+    try {
+        $this->artisan('migrate', [
+            '--database' => 'other',
+            '--realpath' => true,
+            '--path' => [realpath(__DIR__.'/../../database/migrations')],
+        ])->assertSuccessful();
+        $other = $path === 'role.permissions' ? Permission::findOrCreate('records.archive') : Role::findOrCreate('archivist');
+    } finally {
+        config(['pbac.connection' => null]);
+    }
+
+    [$relation, $local] = match ($path) {
+        'holder.roles' => [$holder->roles(), $role],
+        'role.permissions' => [$role->permissions(), $permission],
+        'permission.roles' => [$permission->roles(), $role],
+    };
+    $models = $method === 'saveMany' ? [$local, $other] : new Collection([$local, $other]);
+
+    expect($holder->can('records.read'))->toBeFalse()
+        ->and(fn () => $relation->{$method}($models))->toThrow(InvalidArgumentException::class, 'PBAC connection')
+        ->and($relation->count())->toBe(0)
+        ->and($holder->can('records.read'))->toBeFalse();
+})->with(['holder.roles', 'role.permissions', 'permission.roles'])->with(['saveMany', 'saveManyQuietly']);
+
 it('allows targets and contexts on another connection in single and batched checks', function () {
     config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
     $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);

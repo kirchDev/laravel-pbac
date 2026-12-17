@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
+use KirchDev\Pbac\Support\PbacConnection;
 
 /**
  * @internal
@@ -174,6 +175,7 @@ trait ValidatesMorphKeys
      */
     public function saveMany($models, array $pivotAttributes = [])
     {
+        PbacConnection::assertModelArguments($models);
         $this->validateMorphWrite([]);
         foreach ($pivotAttributes as $attributes) {
             $this->validateMorphWrite($attributes);
