@@ -5,12 +5,10 @@ declare(strict_types=1);
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use KirchDev\Pbac\Migrations\PreparesRoleContexts;
-use KirchDev\Pbac\Migrations\UsesPbacConnection;
 
 return new class extends Migration
 {
     use PreparesRoleContexts;
-    use UsesPbacConnection;
 
     private function migrateRoleContexts(): void
     {

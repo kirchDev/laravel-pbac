@@ -5,12 +5,10 @@ declare(strict_types=1);
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Migrations\Migration;
 use KirchDev\Pbac\Migrations\PreparesRoleContexts;
-use KirchDev\Pbac\Migrations\UsesPbacConnection;
 
 return new class extends Migration
 {
     use PreparesRoleContexts;
-    use UsesPbacConnection;
 
     /** @var class-string<Model>|null Set in the published migration before upgrading scoped roles. */
     public ?string $legacyContextModel = null;

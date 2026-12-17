@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -77,6 +78,17 @@ it('preserves the holder when a permanent delete is rejected on another connecti
     expect(fn () => $holder->delete())->toThrow(InvalidArgumentException::class, 'PBAC connection')
         ->and(User::on('other')->find($holder->getKey()))->not->toBeNull();
 });
+
+it('rejects eager loading roles for mixed-connection holders in either order', function (bool $otherFirst) {
+    config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $other = (new User)->setConnection('other');
+    $holders = new Collection($otherFirst ? [$other, $holder] : [$holder, $other]);
+
+    expect(fn () => $holders->load('roles'))->toThrow(InvalidArgumentException::class, 'PBAC connection')
+        ->and($holder->relationLoaded('roles'))->toBeFalse()
+        ->and($other->relationLoaded('roles'))->toBeFalse();
+})->with([false, true]);
 
 it('allows targets and contexts on another connection in single and batched checks', function () {
     config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);

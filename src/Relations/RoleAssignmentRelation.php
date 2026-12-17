@@ -54,6 +54,7 @@ class RoleAssignmentRelation extends MorphToMany
     {
         $ids = [];
         foreach ($models as $model) {
+            PbacConnection::assertMatches($model);
             $id = ModelIdentifier::persistedKey($model);
             if (MorphKey::fitsHolder($id, $this->related->getConnection())) {
                 $ids[(string) $id] = $id;

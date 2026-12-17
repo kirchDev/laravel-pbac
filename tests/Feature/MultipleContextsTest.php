@@ -334,13 +334,30 @@ it('deduplicates equivalent raw context attributes without querying or comparing
     }
 });
 
+it('treats equivalent contexts on different connections as one active scope', function () {
+    config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $team = Team::create(['name' => 'Team']);
+    $copy = (clone $team)->setConnection('other');
+    $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $user->assignRole(Role::findOrCreate('reader', $team), context: $team);
+
+    foreach ([[$team, $copy], [$copy, $team]] as $contexts) {
+        Pbac::inContext($contexts, function () use ($user): void {
+            expect(Pbac::currentContexts())->toHaveCount(1)
+                ->and($user->hasRole('reader'))->toBeTrue();
+        });
+    }
+});
+
 it('rejects differing context copies before changing authorization scope', function (string $difference) {
+    config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
     $outer = Team::create(['name' => 'Outer team']);
     $team = Team::create(['name' => '1'])->refresh();
     $copy = match ($difference) {
         'unsaved edit' => (clone $team)->forceFill(['name' => 'Edited team']),
         'missing projected column' => Team::query()->select('id')->findOrFail($team->getKey()),
         'different raw type' => (clone $team)->forceFill(['name' => 1]),
+        'different connection and attributes' => (clone $team)->setConnection('other')->forceFill(['name' => 'Edited team']),
     };
     $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
     $user->assignRole(Role::findOrCreate('reader', $outer)->givePermissionTo('read'), context: $outer);
@@ -360,7 +377,7 @@ it('rejects differing context copies before changing authorization scope', funct
                 ->and($user->can('read'))->toBeTrue();
         }
     });
-})->with(['unsaved edit', 'missing projected column', 'different raw type']);
+})->with(['unsaved edit', 'missing projected column', 'different raw type', 'different connection and attributes']);
 
 it('requires a named scope for role changes and lookups with multiple active contexts', function () {
     $user = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);

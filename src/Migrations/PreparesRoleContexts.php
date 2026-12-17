@@ -12,6 +12,8 @@ use RuntimeException;
 /** @internal Shared by the published context schema and organisation upgrade migrations. */
 trait PreparesRoleContexts
 {
+    use UsesPbacConnection;
+
     public function up(): void
     {
         $connection = $this->database();
