@@ -87,21 +87,21 @@ jobs:
 
       - name: Prepare the release pull request
         if: steps.merge.outputs.pr == ''
-        uses: kirchDev/bumpthis@003e1e61ab7b677d66fddf144ef21ec9e4e1f5a1 # bumpthis-v0.7.1
+        uses: kirchDev/bumpthis@cafc688f4cbcf7c846bf9f1d3618b50c8e55f558 # bumpthis-v0.8.0
         env:
           GITHUB_TOKEN: ${{ steps.app.outputs.token }}
         with:
-          version: bumpthis-v0.7.1
+          version: bumpthis-v0.8.0
           command: release-pr --github-app-signing 287319172+kirchdev-release --project ${{ github.repository }} --target main --write
 
       - name: Publish the merged release pull request
         id: publish
         if: steps.merge.outputs.pr != ''
-        uses: kirchDev/bumpthis@003e1e61ab7b677d66fddf144ef21ec9e4e1f5a1 # bumpthis-v0.7.1
+        uses: kirchDev/bumpthis@cafc688f4cbcf7c846bf9f1d3618b50c8e55f558 # bumpthis-v0.8.0
         env:
           GITHUB_TOKEN: ${{ steps.app.outputs.token }}
         with:
-          version: bumpthis-v0.7.1
+          version: bumpthis-v0.8.0
           command: release --github-app-signing 287319172+kirchdev-release --project ${{ github.repository }} --target main --pr ${{ steps.merge.outputs.pr }} --write
 
   site:
