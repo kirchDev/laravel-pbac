@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -210,6 +211,33 @@ it('rejects mismatched models before starting a pivot transaction', function (st
     'toggleOrFail',
     'updateExistingPivotOrFail',
 ]);
+
+it('loads PBAC relation aggregates only for models selected on the PBAC connection', function (string $path) {
+    config(['database.connections.other' => [
+        'name' => DB::getDefaultConnection(),
+        'driver' => 'sqlite',
+        'database' => ':memory:',
+    ]]);
+    $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $role = Role::findOrCreate('reader')->givePermissionTo('records.read');
+    $holder->assignRole($role, global: true);
+    $permission = Permission::findOrCreate('records.read');
+    [$local, $relation, $value] = match ($path) {
+        'holder.roles' => [$holder, 'roles', 'reader'],
+        'role.permissions' => [$role, 'permissions', 'records.read'],
+        'permission.roles' => [$permission, 'roles', 'reader'],
+    };
+    $foreign = (clone $local)->setConnection('other');
+    $models = new Collection([$local, $foreign]);
+
+    $connection = DB::connection(config('pbac.connection'));
+    $models->filter(fn (Model $model): bool => DB::connection($model->getConnectionName()) === $connection)
+        ->loadMax($relation, 'name');
+
+    $attribute = $relation.'_max_name';
+    expect($local->getAttribute($attribute))->toBe($value)
+        ->and($foreign->getAttributes())->not->toHaveKey($attribute);
+})->with(['holder.roles', 'role.permissions', 'permission.roles']);
 
 it('allows targets and contexts on another connection in single and batched checks', function () {
     config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
