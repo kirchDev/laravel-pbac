@@ -69,6 +69,50 @@ it('uses the named PBAC connection for migrations, assignments, grants and polic
     expect($holder->can('records.read'))->toBeTrue();
 });
 
+it('rejects a directly saved PBAC model after switching connections', function (string $modelClass, string $method, bool $copiedName) {
+    $holder = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+    $localRole = Role::findOrCreate('local-reader');
+    $localPermission = Permission::findOrCreate('records.read');
+
+    config([
+        'database.connections.other' => [
+            'name' => $copiedName ? DB::getDefaultConnection() : 'other',
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+        ],
+        'pbac.connection' => 'other',
+    ]);
+    $this->artisan('migrate', [
+        '--database' => 'other',
+        '--realpath' => true,
+        '--path' => [realpath(__DIR__.'/../../database/migrations')],
+    ])->assertSuccessful();
+
+    $foreign = new $modelClass(['name' => 'archive']);
+    expect($foreign->{$method}())->toBeTrue();
+
+    config(['pbac.connection' => DB::getDefaultConnection()]);
+
+    if ($foreign instanceof Role) {
+        expect($foreign->getKey())->toBe($localRole->getKey())
+            ->and(fn () => $holder->assignRole($foreign, global: true))->toThrow(InvalidArgumentException::class, 'PBAC connection');
+    } else {
+        expect($foreign->getKey())->toBe($localPermission->getKey())
+            ->and(fn () => $localRole->givePermissionTo($foreign))->toThrow(InvalidArgumentException::class, 'PBAC connection');
+    }
+
+    expect($holder->roles()->count())->toBe(0)
+        ->and($localRole->permissions()->count())->toBe(0);
+
+    config(['pbac.connection' => 'other']);
+    expect($foreign->fresh()?->name)->toBe('archive');
+    if ($foreign instanceof Role) {
+        expect($foreign->permissions()->count())->toBe(0);
+    } else {
+        expect($foreign->roles()->count())->toBe(0);
+    }
+})->with([Role::class, Permission::class])->with(['save', 'saveOrIgnore'])->with([false, true]);
+
 it('preserves the holder when a permanent delete is rejected on another connection', function () {
     config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:']]);
     Schema::connection('other')->create('users', function (Blueprint $table): void {
