@@ -398,6 +398,25 @@ function copyRoleMigrationFixtures(array $sources, string $database, bool $appli
     }
 }
 
+it('runs previously published context migrations against existing roles', function (string $file) {
+    config([
+        'database.connections.published_pbac' => ['driver' => 'sqlite', 'database' => ':memory:'],
+        'pbac.organisation.enabled' => true,
+    ]);
+    $options = ['--database' => 'published_pbac', '--realpath' => true];
+    $this->artisan('migrate', [...$options, '--path' => [__DIR__.'/../Fixtures/migrations-0.7']])->assertSuccessful();
+    $roles = DB::connection('published_pbac')->table('roles');
+    $role = $roles->insertGetId(['name' => 'editor']);
+
+    $this->artisan('migrate', [...$options, '--path' => [__DIR__.'/../Fixtures/migrations-0.8.1/'.$file]])->assertSuccessful();
+
+    expect(Schema::connection('published_pbac')->hasColumn('roles', 'organisation_id'))->toBeFalse()
+        ->and($roles->where('id', $role)->whereNull('context_type')->whereNull('context_id')->value('name'))->toBe('editor');
+})->with([
+    'context schema' => '0001_01_01_000005_scope_role_assignments_to_contexts.php',
+    'organisation upgrade' => '0001_01_01_000011_convert_organisation_roles_to_contexts.php',
+]);
+
 it('preserves an application column between id and name on an unscoped installation', function (bool $legacy, bool $publishUpgrade) {
     $originalDatabase = $this->app->databasePath();
     $database = publishAgainst($this->app);

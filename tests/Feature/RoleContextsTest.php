@@ -16,6 +16,8 @@ use KirchDev\Pbac\Tests\Fixtures\Team;
 use KirchDev\Pbac\Tests\Fixtures\User;
 
 it('lists and checks permissions across many active contexts', function () {
+    config(['pbac.inheritance.holders' => [Team::class]]);
+
     $actor = User::create(['name' => 'A', 'email' => 'a@example.test']);
     $other = User::create(['name' => 'B', 'email' => 'b@example.test']);
     $team = Team::create(['name' => 'Team']);

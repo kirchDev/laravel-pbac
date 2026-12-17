@@ -23,6 +23,8 @@ it('rolls back earlier assignments when an assignment observer cancels an insert
 })->with(['attach', 'assignRoles']);
 
 it('refreshes authorization after quiet assignment inserts, updates and deletes', function () {
+    config()->set('pbac.inheritance.holders', [Team::class]);
+
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team']);
     $project = projectContext(1);

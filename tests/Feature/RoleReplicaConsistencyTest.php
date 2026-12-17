@@ -214,6 +214,7 @@ it('resolves a role by name or key before it reaches the replica', function (boo
 })->with(['role name' => true, 'role key' => false]);
 
 it('drops inherited access when the writer no longer finds the holder', function () {
+    config(['pbac.inheritance.holders' => [SoftDeletingTeam::class]]);
     Schema::table('teams', fn (Blueprint $table) => $table->softDeletes());
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = SoftDeletingTeam::create(['name' => 'Team A']);

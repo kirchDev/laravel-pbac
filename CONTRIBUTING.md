@@ -61,7 +61,7 @@ Every `Partly` cell on a comparison page needs a short hover note explaining wha
 
 ## Releases
 
-release-please on `main` turns `feat:`/`fix:` commits into a release PR; merging it tags the release, which Packagist picks up. See [Releases](https://laravel-pbac.duxt.page/php/contributing/releases).
+bumpthis opens or refreshes the release PR when `dev` is promoted to `main`. Merge that PR on GitHub to publish the version tag and GitHub release. Packagist picks up the tag. See [Releases](https://laravel-pbac.duxt.page/php/contributing/releases).
 
 ## Agent instructions
 

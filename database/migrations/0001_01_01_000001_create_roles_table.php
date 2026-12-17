@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
+use KirchDev\Pbac\Migrations\UsesPbacConnection;
 
 return new class extends Migration
 {
+    use UsesPbacConnection;
+
     public function up(): void
     {
-        Schema::create(config('pbac.table_names.roles', 'roles'), function (Blueprint $table) {
+        $this->schema()->create(config('pbac.table_names.roles', 'roles'), function (Blueprint $table) {
             match (config('pbac.keys.primary_key_type', 'id')) {
                 'uuid' => $table->uuid('id')->primary(),
                 'ulid' => $table->ulid('id')->primary(),
@@ -24,6 +26,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists(config('pbac.table_names.roles', 'roles'));
+        $this->schema()->dropIfExists(config('pbac.table_names.roles', 'roles'));
     }
 };

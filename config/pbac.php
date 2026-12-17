@@ -9,6 +9,9 @@ use KirchDev\Pbac\Models\RolePermission;
 
 return [
 
+    // The named Laravel database connection for all PBAC tables. Null uses the default.
+    'connection' => null,
+
     /*
     |--------------------------------------------------------------------------
     | Authorization Models
@@ -37,6 +40,11 @@ return [
 
     // Short names for application classes implementing AccessPolicy.
     'policies' => [],
+
+    'inheritance' => [
+        // Model classes or morph aliases allowed to pass scoped roles to their members.
+        'holders' => [],
+    ],
 
     /*
     |--------------------------------------------------------------------------

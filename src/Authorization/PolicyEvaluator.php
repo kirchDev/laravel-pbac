@@ -6,7 +6,6 @@ namespace KirchDev\Pbac\Authorization;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
-use KirchDev\Pbac\Contracts\HasPbacActor;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\Support\ModelIdentifier;
@@ -104,11 +103,11 @@ final readonly class PolicyEvaluator
      * @param  array<int|string, mixed>  $arguments
      * @param  list<Model>  $contexts
      */
-    public function canDenyUnknownAbilityForUser(HasPbacActor $login, array $arguments, array $contexts): bool
+    public function canDenyUnknownAbilityForUser(mixed $actor, array $arguments, array $contexts): bool
     {
         $activeIds = $recordId = $recordContexts = null;
         foreach ($this->store->enabledEntries() as $entry) {
-            if (! $entry->all_permissions || ! $this->appliesToActor($entry, $login)) {
+            if (! $entry->all_permissions || ! $this->appliesToActor($entry, $actor)) {
                 continue;
             }
             if ($entry->context_type === null && $entry->context_id === null) {

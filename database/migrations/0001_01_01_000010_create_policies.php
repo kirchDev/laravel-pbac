@@ -5,12 +5,13 @@ declare(strict_types=1);
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use KirchDev\Pbac\Authorization\PolicyStore;
+use KirchDev\Pbac\Migrations\UsesPbacConnection;
 
 return new class extends Migration
 {
+    use UsesPbacConnection;
+
     public function up(): void
     {
         $policies = config('pbac.table_names.policies', 'policies');
@@ -18,8 +19,8 @@ return new class extends Migration
         $pivot = config('pbac.table_names.policy_has_permissions', 'policy_has_permissions');
         $permissionKey = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
         $type = config('pbac.keys.primary_key_type', 'id');
-        $mysql = DB::connection() instanceof MySqlConnection;
-        $parent = Schema::getColumn($permissions, 'id');
+        $mysql = $this->database() instanceof MySqlConnection;
+        $parent = $this->schema()->getColumn($permissions, 'id');
 
         $key = static function (Blueprint $table, string $name, bool $primary = false) use ($type, $mysql, $parent): void {
             if ($type === 'id') {
@@ -39,7 +40,7 @@ return new class extends Migration
             }
         };
 
-        Schema::create($policies, function (Blueprint $table) use ($key, $mysql): void {
+        $this->schema()->create($policies, function (Blueprint $table) use ($key, $mysql): void {
             $key($table, 'id', primary: true);
             $table->string('name');
             $table->string('applies_to', 6);
@@ -55,7 +56,7 @@ return new class extends Migration
             }
             $table->index(['context_type', 'context_id'], 'pbac_policy_context_index');
         });
-        Schema::create($pivot, function (Blueprint $table) use ($key, $permissionKey, $policies, $permissions): void {
+        $this->schema()->create($pivot, function (Blueprint $table) use ($key, $permissionKey, $policies, $permissions): void {
             $policyKey = PolicyStore::policyPivotKey();
             $key($table, $policyKey);
             $key($table, $permissionKey);
@@ -67,7 +68,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        $db = DB::connection();
+        $db = $this->database();
         $policies = config('pbac.table_names.policies', 'policies');
         $pivot = config('pbac.table_names.policy_has_permissions', 'policy_has_permissions');
         $grammar = $db->getQueryGrammar();

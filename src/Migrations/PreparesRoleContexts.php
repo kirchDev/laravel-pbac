@@ -7,16 +7,16 @@ namespace KirchDev\Pbac\Migrations;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\SQLiteConnection;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 
 /** @internal Shared by the published context schema and organisation upgrade migrations. */
 trait PreparesRoleContexts
 {
+    use UsesPbacConnection;
+
     public function up(): void
     {
-        $connection = DB::connection();
+        $connection = $this->database();
         if ($connection instanceof SQLiteConnection) {
             // Laravel does not wrap SQLite schema migrations in a transaction.
             $connection->transaction($this->migrateRoleContexts(...));
@@ -27,7 +27,7 @@ trait PreparesRoleContexts
 
     private function ensureLegacyColumnCanBeRemoved(?string $scope): void
     {
-        $connection = DB::connection();
+        $connection = $this->database();
         if ($scope !== null && $connection instanceof SQLiteConnection && version_compare($connection->getServerVersion(), '3.35', '<')) {
             throw new RuntimeException('Upgrade SQLite to 3.35 or later before removing the legacy organisation column.');
         }
@@ -35,13 +35,13 @@ trait PreparesRoleContexts
 
     private function sameColumn(string $stored, string $requested): bool
     {
-        return $stored === $requested || (DB::getDriverName() !== 'pgsql' && strcasecmp($stored, $requested) === 0);
+        return $stored === $requested || ($this->database()->getDriverName() !== 'pgsql' && strcasecmp($stored, $requested) === 0);
     }
 
     private function columnNamed(string $table, string $requested): ?string
     {
         // Laravel's hasColumn folds case even for quoted PostgreSQL identifiers.
-        foreach (Schema::getColumnListing($table) as $stored) {
+        foreach ($this->schema()->getColumnListing($table) as $stored) {
             if ($this->sameColumn($stored, $requested)) {
                 return $stored;
             }
@@ -52,7 +52,7 @@ trait PreparesRoleContexts
 
     private function indexedOrganisationColumn(string $roles, string $name = 'roles_organisation_foreign_key_index'): ?string
     {
-        foreach (Schema::getIndexes($roles) as $index) {
+        foreach ($this->schema()->getIndexes($roles) as $index) {
             if ($index['name'] === $name) {
                 return $index['columns'][0];
             }
@@ -64,7 +64,7 @@ trait PreparesRoleContexts
     /** @return list<string> */
     private function unindexedLegacyColumns(string $roles): array
     {
-        foreach (Schema::getIndexes($roles) as $index) {
+        foreach ($this->schema()->getIndexes($roles) as $index) {
             if ($index['unique'] && (
                 ($index['name'] === 'roles_name_unique' && $index['columns'] === ['name'])
                 || ($index['name'] === 'roles_name_context_unique' && $index['columns'] === ['name', 'context_type', 'context_id'])
@@ -77,7 +77,7 @@ trait PreparesRoleContexts
         // A reused discriminator or generated column preceded name in the 0.7 schema.
         $candidates = [];
         $beforeName = true;
-        foreach (Schema::getColumnListing($roles) as $column) {
+        foreach ($this->schema()->getColumnListing($roles) as $column) {
             if ($column === 'name') {
                 $beforeName = false;
             }
@@ -96,7 +96,7 @@ trait PreparesRoleContexts
     private function conflictingGlobalNames(string $roles, ?string $scope): array
     {
         /** @var list<string> $names */
-        $names = DB::table($roles)->useWritePdo()->when($scope !== null, fn ($q) => $q->whereNull($scope))
+        $names = $this->database()->table($roles)->useWritePdo()->when($scope !== null, fn ($q) => $q->whereNull($scope))
             ->when($this->columnNamed($roles, 'context_type') !== null, fn ($q) => $q->whereNull('context_type'))
             ->groupBy('name')->havingRaw('COUNT(*) > 1')->pluck('name')->all();
 
@@ -105,7 +105,7 @@ trait PreparesRoleContexts
 
     private function addRoleContext(string $roles): void
     {
-        $connection = DB::connection();
+        $connection = $this->database();
         $table = $connection->getQueryGrammar()->wrapTable($roles);
         $morphType = $connection instanceof SQLiteConnection ? 'VARCHAR' : 'VARCHAR(255)';
         $contextId = 'VARCHAR(191)';
@@ -120,12 +120,12 @@ trait PreparesRoleContexts
             }
         }
         if ($this->columnNamed($roles, 'context_type') === null) {
-            DB::statement("ALTER TABLE {$table} ADD COLUMN context_type {$morphType} NULL");
+            $this->database()->statement("ALTER TABLE {$table} ADD COLUMN context_type {$morphType} NULL");
         }
         if ($this->columnNamed($roles, 'context_id') === null) {
             // SQLite supports this cross-column check on ADD COLUMN; InnoDB requires a table check.
             $check = ($connection instanceof SQLiteConnection ? '' : ', ADD').' CHECK ((context_type IS NULL) = (context_id IS NULL))';
-            DB::statement("ALTER TABLE {$table} ADD COLUMN context_id {$contextId} NULL{$check}");
+            $this->database()->statement("ALTER TABLE {$table} ADD COLUMN context_id {$contextId} NULL{$check}");
         }
     }
 
@@ -146,20 +146,20 @@ trait PreparesRoleContexts
         if ($reserved === null) {
             // Restore the discovery index after an interrupted old 005 so retries still recognise the key.
             if ($this->indexedOrganisationColumn($roles) === null && $this->relocatedScope($roles, 'context_type') === null && $this->relocatedScope($roles, 'context_id') === null) {
-                Schema::table($roles, fn (Blueprint $table) => $table->index($scope, 'roles_organisation_foreign_key_index'));
+                $this->schema()->table($roles, fn (Blueprint $table) => $table->index($scope, 'roles_organisation_foreign_key_index'));
             }
 
             return $scope;
         }
         // The index follows the rename, including when InnoDB commits it before an interruption.
         if ($this->relocatedScope($roles, $reserved) === null) {
-            Schema::table($roles, fn (Blueprint $table) => $table->index($scope, "roles_legacy_{$reserved}_index"));
+            $this->schema()->table($roles, fn (Blueprint $table) => $table->index($scope, "roles_legacy_{$reserved}_index"));
         }
         $temporary = 'pbac_legacy_'.$reserved;
         for ($suffix = 1; $this->columnNamed($roles, $temporary) !== null; $suffix++) {
             $temporary = 'pbac_legacy_'.$reserved.'_'.$suffix;
         }
-        Schema::table($roles, fn (Blueprint $table) => $table->renameColumn($scope, $temporary));
+        $this->schema()->table($roles, fn (Blueprint $table) => $table->renameColumn($scope, $temporary));
 
         return $temporary;
     }
@@ -167,23 +167,23 @@ trait PreparesRoleContexts
     private function finishRoleScope(string $roles, ?string $scope): void
     {
         // Keep evidence of the converted namespace before InnoDB commits the old key's removal.
-        if (! Schema::hasIndex($roles, 'roles_name_context_unique')) {
-            Schema::table($roles, fn (Blueprint $table) => $table->unique(['name', 'context_type', 'context_id'], 'roles_name_context_unique'));
+        if (! $this->schema()->hasIndex($roles, 'roles_name_context_unique')) {
+            $this->schema()->table($roles, fn (Blueprint $table) => $table->unique(['name', 'context_type', 'context_id'], 'roles_name_context_unique'));
         }
         if ($scope === null) {
             return;
         }
 
-        $connection = DB::connection();
-        foreach (Schema::getIndexes($roles) as $index) {
+        $connection = $this->database();
+        foreach ($this->schema()->getIndexes($roles) as $index) {
             // InnoDB drops these indexes with their column, keeping the key discoverable across DDL commits.
             if ($connection instanceof MySqlConnection && $index['columns'] === [$scope]) {
                 continue;
             }
             if (in_array($scope, $index['columns'], true) || $index['name'] === 'roles_global_name_unique') {
-                Schema::table($roles, fn (Blueprint $table) => $table->dropIndex($index['name']));
+                $this->schema()->table($roles, fn (Blueprint $table) => $table->dropIndex($index['name']));
             }
         }
-        Schema::table($roles, fn (Blueprint $table) => $table->dropColumn($scope));
+        $this->schema()->table($roles, fn (Blueprint $table) => $table->dropColumn($scope));
     }
 }

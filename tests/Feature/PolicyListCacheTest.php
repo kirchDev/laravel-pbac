@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Gate;
@@ -143,8 +144,14 @@ it('keeps policy entries and managed abilities on their own database connection'
     $other = separatePolicyConnection();
     $other->table('permissions')->insert(['id' => 1, 'name' => 'edit']);
     $other->table('policies')->insert(['id' => 1, 'name' => 'reader', 'enabled' => 1, 'all_permissions' => 1, 'applies_to' => 'users']);
-    $user = Project::create(['name' => 'Actor']);
-    DB::usingConnection($other->getName(), function () use ($user) {
+    DB::usingConnection($other->getName(), function () use ($other) {
+        $other->getSchemaBuilder()->create('projects', function (Blueprint $table): void {
+            $table->temporary();
+            $table->id();
+            $table->string('name');
+        });
+        $user = Project::create(['name' => 'Actor']);
+
         expect(Gate::forUser(null)->allows('edit'))->toBeFalse()
             ->and(Gate::forUser($user)->allows('read'))->toBeFalse()
             ->and(Gate::forUser($user)->allows('edit'))->toBeTrue();

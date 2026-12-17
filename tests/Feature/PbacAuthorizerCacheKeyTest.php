@@ -49,26 +49,30 @@ it('keeps decisions on the connection that reads the role assignments', function
     Permission::findOrCreate('posts.view');
 
     config(['database.connections.decision_cache' => ['driver' => 'sqlite', 'database' => ':memory:']]);
-    DB::usingConnection('decision_cache', function () {
+    $otherActor = DB::usingConnection('decision_cache', function () use ($actor) {
         $this->restoreBaselineSchema();
         Permission::findOrCreate('posts.view');
+
+        return User::query()->forceCreate($actor->only(['id', 'name', 'email']));
     });
 
     $authorizer = app(PbacAuthorizer::class);
     $inspect = fn () => $authorizer->inspect($actor, 'posts.view');
+    $inspectOther = fn () => $authorizer->inspect($otherActor, 'posts.view');
     $first = $inspect();
-    $second = DB::usingConnection('decision_cache', $inspect);
+    $second = DB::usingConnection('decision_cache', $inspectOther);
 
     expect($first?->allowed())->toBeFalse()
         ->and($second?->allowed())->toBeFalse()
         ->and($second)->not->toBe($first)
-        ->and(DB::usingConnection('decision_cache', $inspect))->toBe($second)
+        ->and(DB::usingConnection('decision_cache', $inspectOther))->toBe($second)
+        ->and(DB::usingConnection('decision_cache', $inspect)?->reason())->toBe('pbac.connection_mismatch')
         ->and($inspect())->toBe($first);
 
     DB::purge('decision_cache');
-    DB::usingConnection('decision_cache', function () use ($inspect) {
+    DB::usingConnection('decision_cache', function () use ($inspectOther) {
         $this->restoreBaselineSchema();
-        expect($inspect())->toBeNull();
+        expect($inspectOther())->toBeNull();
     });
     expect($inspect())->toBe($first);
 });

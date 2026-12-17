@@ -62,16 +62,21 @@ it('discovers direct and restricted inherited role contexts without changing the
     $team->assignRole(Role::findOrCreate('viewer', $third), context: $third, onlyForRole: $lead);
     Pbac::setContext($third);
 
-    $contexts = Pbac::roleContexts($actor, $first->getMorphClass());
+    $contextType = $first->getMorphClass();
+    expect(array_column(Pbac::roleContexts($actor, $contextType), 'id'))->toBe(['1']);
+
+    config(['pbac.inheritance.holders' => [Team::class]]);
+    $contexts = Pbac::roleContexts($actor, $contextType);
 
     expect(array_column($contexts, 'id'))->toEqualCanonicalizing(['1', '2'])
         ->and(Pbac::currentContexts())->toBe([$third]);
 
     Team::query()->whereKey($team->getKey())->delete();
-    expect(array_column(Pbac::roleContexts($actor, $first->getMorphClass()), 'id'))->toBe(['1']);
+    expect(array_column(Pbac::roleContexts($actor, $contextType), 'id'))->toBe(['1']);
 });
 
 it('keeps targeted grants scoped and widens candidates for enabled policies', function () {
+    config(['pbac.inheritance.holders' => [Team::class]]);
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $first = projectContext(1);
     $second = projectContext(2);
@@ -104,7 +109,10 @@ it('keeps targeted grants scoped and widens candidates for enabled policies', fu
 });
 
 it('evaluates inherited grants and conditions per record with a bounded query count', function () {
-    config(['pbac.conditions' => ['project-editor' => ProjectEditorCondition::class]]);
+    config([
+        'pbac.conditions' => ['project-editor' => ProjectEditorCondition::class],
+        'pbac.inheritance.holders' => [Team::class],
+    ]);
     $actor = User::create(['name' => 'Member', 'email' => 'member@example.test']);
     $team = Team::create(['name' => 'Team']);
     $alice = projectContext(1);
