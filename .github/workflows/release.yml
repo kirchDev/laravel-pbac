@@ -11,6 +11,7 @@ permissions:
 jobs:
   # Prepares the release PR, or publishes the one merged at this push. The
   # Release App key comes from the `release` environment, which admits only main.
+  # A called workflow sees an environment secret only if the caller names it.
   release:
     name: Prepare or publish release
     permissions:
@@ -20,6 +21,8 @@ jobs:
     with:
       cli-tag: bumpthis-v0.10.0
       environment: release
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
   site:
     name: Site
@@ -28,3 +31,6 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/site.yml
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
