@@ -20,6 +20,11 @@ on:
       - 'CHANGELOG.md'
       - '.github/workflows/site.yml'
   workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
   # After a rotated token, or to bring a docs change on `main` online again.
   workflow_dispatch:
 
