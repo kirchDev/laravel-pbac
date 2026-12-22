@@ -1,5 +1,11 @@
 # Changelog
 
+# 0.13.1 (2026-12-22)
+
+## Documentation
+
+- publish a failed release before the next promotion (#197, [06a554b](https://github.com/kirchdev/laravel-pbac/commit/06a554b7b5a00a24016ea623110697838d4b637e))
+
 # 0.13.0 (2026-12-17)
 
 ## ⚠ BREAKING CHANGES
