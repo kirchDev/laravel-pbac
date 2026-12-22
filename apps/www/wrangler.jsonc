@@ -1,6 +1,8 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "laravel-pbac-www",
+  // The deploy token is limited to this Worker and cannot look the account up.
+  "account_id": "7cdce208009e781757d23270b5479f6a",
   "compatibility_date": "2026-09-02",
   // Files only, no code: `nuxt generate` writes every page ahead of time.
   "assets": {
