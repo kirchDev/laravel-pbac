@@ -1,5 +1,11 @@
 # Changelog
 
+# 0.13.2 (2026-12-29)
+
+## Bug Fixes
+
+- **types:** match the return type of forceCreate in Laravel 13.49 (#205, [de7eca7](https://github.com/kirchdev/laravel-pbac/commit/de7eca7eae8329bada0049627878216c949db53d))
+
 # 0.13.1 (2026-12-22)
 
 ## Documentation
