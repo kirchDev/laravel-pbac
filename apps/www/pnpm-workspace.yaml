@@ -6,6 +6,7 @@ autoInstallPeers: true
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   - '@kirchdev/duxt'
+  - 'node-forge@1.5.0'
 
 allowBuilds:
   esbuild: true
