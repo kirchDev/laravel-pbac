@@ -7,7 +7,7 @@ description: 'Work with kirchdev/laravel-pbac: define roles and permissions, run
 
 Use this when defining roles or permissions, wiring authorization checks, adding multi-tenant
 scoping, or debugging why a check returned what it did in an application that uses
-`kirchdev/laravel-pbac`.
+`kirchdev/laravel-pbac`. Skip this skill when formatting a date in a Blade view.
 
 ## Defining roles and permissions
 
@@ -18,12 +18,18 @@ sharper type is worth having, name your own classes in the generics: `@use HasRo
 RoleAssignment>` on the authorizable and `@extends Role<Permission, RolePermission>` on a model
 override, and `roles()` and `permissions()` keep them.
 
+In a Pest test, start with a persisted `$user` and `$project`, no active context and no other
+grant or policy for `posts.update`. Import `KirchDev\Pbac\Facades\Pbac`. The editor can update
+posts only while that project is active.
+
 ```php
 $roleClass = config('pbac.models.role');
-$permissionClass = config('pbac.models.permission');
-
-$role = $roleClass::create(['name' => 'editor']);
+$role = $roleClass::findOrCreate('editor', $project);
 $role->givePermissionTo('posts.update');
+$user->assignRole($role, context: $project);
+
+expect(Pbac::inContext($project, fn () => $user->can('posts.update')))->toBeTrue();
+expect($user->can('posts.update'))->toBeFalse();
 ```
 
 - `Role::givePermissionTo()` / `revokePermissionTo()` / `hasPermissionTo()` take a `Permission` or a
@@ -76,16 +82,34 @@ Use `permissionNames()` to report untargeted role grants across active contexts 
 An all-permission policy can deny an ability with no matching `Permission` row. Otherwise the
 configured fallback determines whether Laravel continues to its own gates and policies.
 
-| Config                                       | Effect                                                                                                               |
-| :------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- |
-| `pbac.gate.enabled`                          | Turns the whole integration off.                                                                                     |
-| `pbac.gate.before_hook_enabled`              | Registers (or not) the `Gate::before` hook.                                                                          |
-| `pbac.gate.manage_existing_permissions_only` | `true` enables fallback for unknown abilities after all-permission policy denials. `false` denies unknown abilities. |
-| `pbac.gate.fallback_to_laravel_gates`        | Whether a handed-back ability may still be granted by a native gate.                                                 |
+| Config                                       | Effect                                                                                                      |
+| :------------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
+| `pbac.gate.enabled`                          | `false` disables the Gate integration.                                                                      |
+| `pbac.gate.before_hook_enabled`              | `false` skips registration of the `Gate::before` hook.                                                      |
+| `pbac.gate.manage_existing_permissions_only` | `true` leaves unknown abilities unmanaged unless an all-permission policy denies them. `false` denies them. |
+| `pbac.gate.fallback_to_laravel_gates`        | `true` passes unmanaged abilities to Laravel. `false` denies them.                                          |
 
-So a policy that stops firing after installing PBAC usually means the ability now exists as a
-`Permission` row, and PBAC is answering it instead.
+In a Pest test, use two persisted users (`$user` and `$other`) and import
+`Illuminate\Support\Facades\Gate`. Start without a `reports.export` permission or any
+applicable PBAC policies. Laravel's gate allows only `$user`. Once you create the
+permission without granting it, PBAC's denial is final even for `$user`.
 
+```php
+config([
+    'pbac.gate.manage_existing_permissions_only' => true,
+    'pbac.gate.fallback_to_laravel_gates' => true,
+]);
+
+Gate::define('reports.export', fn ($actor) => $actor->is($user));
+expect($user->can('reports.export'))->toBeTrue();
+expect($other->can('reports.export'))->toBeFalse();
+
+$permissionClass = config('pbac.models.permission');
+$permissionClass::findOrCreate('reports.export');
+expect($user->can('reports.export'))->toBeFalse();
+```
+
+If a Laravel policy stops firing, check for a `Permission` row with the same ability name.
 When a Laravel policy delegates to PBAC, keep its outer ability out of the permissions table.
 Have the Laravel policy activate the record's own contexts with `Pbac::inContext()` and check
 a separate PBAC permission with the record as the target.
