@@ -11,10 +11,12 @@ use InvalidArgumentException;
 use KirchDev\Pbac\Authorization\DecisionCache;
 use KirchDev\Pbac\Authorization\PermissionConditions;
 use KirchDev\Pbac\Relations\RolePermissionRelation;
+use KirchDev\Pbac\Support\EnumName;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\MorphKey;
 use KirchDev\Pbac\Support\PbacConnection;
 use KirchDev\Pbac\Support\PermissionName;
+use UnitEnum;
 
 /**
  * @template TPermissionModel of Permission = Permission
@@ -111,14 +113,14 @@ class Role extends Model
             ->withPivot(['target_type', $targetMorphKey, 'condition']);
     }
 
-    public static function findOrCreate(string $name, Model|string|null $context = null): static
+    public static function findOrCreate(UnitEnum|string $name, Model|string|null $context = null): static
     {
-        return static::query()->firstOrCreate(['name' => $name, ...self::contextAttributes($context)]);
+        return static::query()->firstOrCreate(['name' => EnumName::from($name), ...self::contextAttributes($context)]);
     }
 
-    public static function findByName(string $name, Model|string|null $context = null): static
+    public static function findByName(UnitEnum|string $name, Model|string|null $context = null): static
     {
-        return static::query()->where('name', $name)->where(self::contextAttributes($context))->firstOrFail();
+        return static::query()->where('name', EnumName::from($name))->where(self::contextAttributes($context))->firstOrFail();
     }
 
     /** @return array{context_type: ?string, context_id: ?string} */
@@ -156,7 +158,7 @@ class Role extends Model
         return (new $class)->getMorphClass();
     }
 
-    public function givePermissionTo(Permission|string $permission, ?Model $target = null, ?string $when = null): static
+    public function givePermissionTo(Permission|UnitEnum|string $permission, ?Model $target = null, ?string $when = null): static
     {
         $this->assertPersisted();
         PbacConnection::assertModelArguments($permission);
@@ -170,7 +172,7 @@ class Role extends Model
         $permissionModel = config('pbac.models.permission', Permission::class);
         $permission = $permission instanceof Permission
             ? ModelIdentifier::relationParent($permission)
-            : $permissionModel::findOrCreate($permission);
+            : $permissionModel::findOrCreate(EnumName::from($permission));
         $relation->attach($permission, [
             'target_type' => $identifier?->type,
             config('pbac.column_names.target_morph_key', 'target_id') => $identifier?->id,
@@ -180,7 +182,7 @@ class Role extends Model
         return $this;
     }
 
-    public function revokePermissionTo(Permission|string $permission, ?Model $target = null): static
+    public function revokePermissionTo(Permission|UnitEnum|string $permission, ?Model $target = null): static
     {
         PbacConnection::assertModelArguments([$this, $permission]);
         PbacConnection::assertStorageMatches();
@@ -213,7 +215,7 @@ class Role extends Model
         return $this;
     }
 
-    public function hasPermissionTo(Permission|string $permission, ?Model $target = null): bool
+    public function hasPermissionTo(Permission|UnitEnum|string $permission, ?Model $target = null): bool
     {
         if (! PbacConnection::matches($this)
             || ($permission instanceof Model && ! PbacConnection::matches($permission))
@@ -246,7 +248,7 @@ class Role extends Model
             ->exists();
     }
 
-    private function resolvePermission(Permission|string $permission): ?Permission
+    private function resolvePermission(Permission|UnitEnum|string $permission): ?Permission
     {
         if ($permission instanceof Permission) {
             return ModelIdentifier::relationParent($permission);
@@ -255,7 +257,7 @@ class Role extends Model
         /** @var class-string<Permission> $permissionModel */
         $permissionModel = config('pbac.models.permission', Permission::class);
 
-        return PermissionName::find($permissionModel::query()->useWritePdo(), $permission);
+        return PermissionName::find($permissionModel::query()->useWritePdo(), EnumName::from($permission));
     }
 
     private function assertPersisted(): void

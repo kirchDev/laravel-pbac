@@ -15,10 +15,12 @@ use KirchDev\Pbac\Models\RoleAssignment;
 use KirchDev\Pbac\PbacManager;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
 use KirchDev\Pbac\Relations\RoleAssignmentRelation;
+use KirchDev\Pbac\Support\EnumName;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\MorphKey;
 use KirchDev\Pbac\Support\PbacConnection;
 use KirchDev\Pbac\Support\RoleAssignmentLock;
+use UnitEnum;
 
 /**
  * @template TRoleModel of Role = Role
@@ -109,12 +111,12 @@ trait HasRoles
         return app(RolePermissionQuery::class)->untargetedPermissionNamesFor($this);
     }
 
-    public function assignRole(Role|string|int $role, bool $global = false, ?Model $context = null, Role|string|int|null $onlyForRole = null): static
+    public function assignRole(Role|UnitEnum|string|int $role, bool $global = false, ?Model $context = null, Role|UnitEnum|string|int|null $onlyForRole = null): static
     {
         return $this->assignRoles($role, global: $global, context: $context, onlyForRole: $onlyForRole);
     }
 
-    public function assignRoles(Model|string|int|bool|null ...$roles): static
+    public function assignRoles(Model|UnitEnum|string|int|bool|null ...$roles): static
     {
         $this->assertAssignmentConnections($roles);
 
@@ -125,12 +127,12 @@ trait HasRoles
         });
     }
 
-    public function removeRole(Role|string|int $role, bool $global = false, ?Model $context = null, Role|string|int|null $onlyForRole = null): static
+    public function removeRole(Role|UnitEnum|string|int $role, bool $global = false, ?Model $context = null, Role|UnitEnum|string|int|null $onlyForRole = null): static
     {
         return $this->removeRoles($role, global: $global, context: $context, onlyForRole: $onlyForRole);
     }
 
-    public function removeRoles(Model|string|int|bool|null ...$roles): static
+    public function removeRoles(Model|UnitEnum|string|int|bool|null ...$roles): static
     {
         $this->assertAssignmentConnections($roles);
 
@@ -148,7 +150,7 @@ trait HasRoles
         });
     }
 
-    /** @param iterable<Role|string|int|array{role: Role|string|int, onlyForRole: Role|string|int}> $roles */
+    /** @param iterable<Role|UnitEnum|string|int|array{role: Role|UnitEnum|string|int, onlyForRole: Role|UnitEnum|string|int}> $roles */
     public function syncRoles(iterable $roles, bool $global = false, ?Model $context = null): static
     {
         $roles = is_array($roles) ? $roles : iterator_to_array($roles, preserve_keys: false);
@@ -229,7 +231,7 @@ trait HasRoles
         PbacConnection::assertModelArguments($arguments);
     }
 
-    public function hasRole(Role|string|int $role, bool $global = false, ?Model $context = null): bool
+    public function hasRole(Role|UnitEnum|string|int $role, bool $global = false, ?Model $context = null): bool
     {
         try {
             $scope = $this->assignmentContext($global, $context);
@@ -242,8 +244,8 @@ trait HasRoles
     }
 
     /**
-     * @param  array<int|string,Model|string|int|bool|null>  $roles
-     * @return array{list<Role|string|int>, ?ModelIdentifier, int|string|null}
+     * @param  array<int|string,Model|UnitEnum|string|int|bool|null>  $roles
+     * @return array{list<Role|UnitEnum|string|int>, ?ModelIdentifier, int|string|null}
      */
     private function assignmentArguments(array $roles): array
     {
@@ -255,23 +257,23 @@ trait HasRoles
             throw new InvalidArgumentException('Expected a boolean global flag and a model context.');
         }
         foreach ($roles as $role) {
-            if (! $role instanceof Role && ! is_string($role) && ! is_int($role)) {
+            if (! $role instanceof Role && ! $role instanceof UnitEnum && ! is_string($role) && ! is_int($role)) {
                 throw new InvalidArgumentException('Expected a role, role name or role key.');
             }
         }
 
-        /** @var list<Role|string|int> $list */
+        /** @var list<Role|UnitEnum|string|int> $list */
         $list = array_values($roles);
 
         $scope = $this->assignmentContext($global, $context);
-        if ($onlyForRole !== null && ! $onlyForRole instanceof Role && ! is_int($onlyForRole) && ! is_string($onlyForRole)) {
+        if ($onlyForRole !== null && ! $onlyForRole instanceof Role && ! $onlyForRole instanceof UnitEnum && ! is_int($onlyForRole) && ! is_string($onlyForRole)) {
             throw new InvalidArgumentException('Expected a membership role, name or key.');
         }
 
         return [$list, $scope, $this->restrictionKey($onlyForRole, $scope)];
     }
 
-    private function restrictionKey(Role|string|int|null $onlyForRole, ?ModelIdentifier $scope): int|string|null
+    private function restrictionKey(Role|UnitEnum|string|int|null $onlyForRole, ?ModelIdentifier $scope): int|string|null
     {
         if ($onlyForRole === null) {
             return null;
@@ -308,7 +310,7 @@ trait HasRoles
     }
 
     /**
-     * @param  iterable<Role|string|int>  $roles
+     * @param  iterable<Role|UnitEnum|string|int>  $roles
      * @return list<int|string>
      */
     private function resolveRoleKeys(iterable $roles, ?ModelIdentifier $scope, bool $useWritePdo = false): array
@@ -316,6 +318,10 @@ trait HasRoles
         $model = $this->roles()->getRelated();
         $keys = [];
         foreach ($roles as $role) {
+            // An enum always names a role, even when it is backed by an integer.
+            if ($role instanceof UnitEnum) {
+                $role = EnumName::from($role);
+            }
             if ($role instanceof Role) {
                 PbacConnection::assertMatches($role);
             }
