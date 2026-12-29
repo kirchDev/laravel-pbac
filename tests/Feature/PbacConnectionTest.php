@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -419,3 +420,31 @@ it('rejects mismatched holders and storage models before writing assignments or 
         ->and($holder->roles()->count())->toBe(0)
         ->and($role->hasPermissionTo($permission))->toBeFalse();
 });
+
+it('runs migrations on the direct endpoint of a pooled PBAC connection', function () {
+    config([
+        'database.connections.pooled' => [...DB::connection()->getConfig(), 'name' => 'pooled', 'direct' => ['application_name' => 'direct']],
+        'pbac.connection' => 'pooled',
+        'pbac.table_names.assignment_locks' => 'pooled_assignment_locks',
+    ]);
+    $migration = require __DIR__.'/../../database/migrations/0001_01_01_000009_create_assignment_locks.php';
+    $connections = [];
+    DB::listen(function (QueryExecuted $query) use (&$connections): void {
+        if (str_contains($query->sql, 'pooled_assignment_locks')) {
+            $connections[] = $query->connection->getNameWithReadWriteType();
+        }
+    });
+
+    app('migrator')->usingConnection('pooled', function () use ($migration): void {
+        $migration->up();
+        $migration->down();
+    });
+    DB::purge('pooled');
+    DB::purge('pooled::direct');
+
+    expect($connections)->not->toBeEmpty()
+        ->and(array_unique($connections))->toBe(['pooled::direct']);
+})->skip(
+    fn (): bool => DB::connection()->getDriverName() !== 'pgsql' || ! method_exists(DB::connection(), 'hasDirectConnection'),
+    'Needs PostgreSQL and a Laravel version with direct connections.',
+);
