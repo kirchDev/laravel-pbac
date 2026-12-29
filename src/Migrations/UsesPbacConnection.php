@@ -18,7 +18,11 @@ trait UsesPbacConnection
 
     private function database(): Connection
     {
-        return DB::connection($this->getConnection());
+        $name = $this->getConnection();
+        $default = DB::getDefaultConnection();
+
+        // Laravel runs migrations for a pooled PostgreSQL connection on its direct endpoint.
+        return DB::connection($name !== null && $default === $name.'::direct' ? $default : $name);
     }
 
     private function schema(): Builder

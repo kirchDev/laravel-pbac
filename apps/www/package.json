@@ -10,15 +10,15 @@
     "preview": "wrangler dev"
   },
   "dependencies": {
-    "@kirchdev/duxt": "0.25.0",
+    "@kirchdev/duxt": "0.30.0",
     "nuxt": "^4.7.1"
   },
   "devDependencies": {
-    "@iconify-json/vscode-icons": "^1.2.106",
-    "wrangler": "^4.173.1"
+    "@iconify-json/vscode-icons": "^1.2.110",
+    "wrangler": "^4.177.0"
   },
   "engines": {
     "node": ">=24"
   },
-  "packageManager": "pnpm@12.29.0"
+  "packageManager": "pnpm@12.31.0"
 }

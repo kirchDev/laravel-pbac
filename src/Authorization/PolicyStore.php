@@ -13,10 +13,12 @@ use InvalidArgumentException;
 use KirchDev\Pbac\Contracts\AccessPolicy;
 use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Support\DatabaseTransactions;
+use KirchDev\Pbac\Support\EnumName;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\PbacConnection;
 use KirchDev\Pbac\Support\PermissionName;
 use stdClass;
+use UnitEnum;
 use WeakMap;
 
 final class PolicyStore implements Resettable
@@ -49,7 +51,7 @@ final class PolicyStore implements Resettable
     /**
      * Create an entry, or replace its settings and permission links together.
      *
-     * @param  list<string>  $permissions
+     * @param  list<UnitEnum|string>  $permissions
      */
     public function save(string $name, string $appliesTo, bool $allPermissions = false, array $permissions = [], ?Model $context = null, int|string|null $id = null): int|string
     {
@@ -90,7 +92,7 @@ final class PolicyStore implements Resettable
             $key = config('pbac.column_names.permission_pivot_key') ?: 'permission_id';
             $rows = [];
             foreach ($permissions as $ability) {
-                $permissionId = PermissionName::findOrFail($permission::query(), $ability)->getKey();
+                $permissionId = PermissionName::findOrFail($permission::query(), EnumName::from($ability))->getKey();
                 $rows[$permissionId] = [$policyKey => $id, $key => $permissionId];
             }
             $links->insert(array_values($rows));

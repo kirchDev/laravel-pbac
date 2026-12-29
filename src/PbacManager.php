@@ -21,8 +21,10 @@ use KirchDev\Pbac\Contracts\Resettable;
 use KirchDev\Pbac\Decision\Decision;
 use KirchDev\Pbac\Decision\DecisionTrace;
 use KirchDev\Pbac\Queries\RolePermissionQuery;
+use KirchDev\Pbac\Support\EnumName;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use Throwable;
+use UnitEnum;
 
 final class PbacManager implements Resettable
 {
@@ -49,8 +51,9 @@ final class PbacManager implements Resettable
      * @param  Collection<TKey, Model>  $targets
      * @return Collection<TKey, Decision|null>
      */
-    public function inspectMany(mixed $actor, string $ability, Collection $targets): Collection
+    public function inspectMany(mixed $actor, UnitEnum|string $ability, Collection $targets): Collection
     {
+        $ability = EnumName::from($ability);
         if ($targets->isEmpty()) {
             return new Collection;
         }
@@ -74,13 +77,13 @@ final class PbacManager implements Resettable
         return $targets->map(static fn (Model $target): ?Decision => $authorizer->inspect($actor, $ability, [$target]));
     }
 
-    public function permissionCandidates(?Model $actor, string $ability, string $contextType): PermissionCandidates
+    public function permissionCandidates(?Model $actor, UnitEnum|string $ability, string $contextType): PermissionCandidates
     {
         if ($actor instanceof HasPbacActor) {
             $actor = app(ActorResolver::class)->resolve($actor);
         }
 
-        return app(PermissionDiscovery::class)->candidates($actor, $ability, $contextType);
+        return app(PermissionDiscovery::class)->candidates($actor, EnumName::from($ability), $contextType);
     }
 
     /** @return list<ModelIdentifier> */
