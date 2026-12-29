@@ -6,6 +6,7 @@ autoInstallPeers: true
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   - '@kirchdev/duxt'
+  # Remove after 2026-12-30 18:30 UTC, when 1.5.0 has aged three days.
   - 'node-forge@1.5.0'
 
 allowBuilds:
@@ -17,3 +18,14 @@ overrides:
   # GHSA-px8p-9vwx-vf98: satori pins fflate 0.7.3, the fix is 0.7.5. Remove this
   # once `pnpm why fflate` resolves 0.7.5 or later without it.
   fflate: ^0.7.5
+  # The matching patch migrates archive callbacks and streams to tar 8.
+  '@mapbox/node-pre-gyp@2.0.3>tar': '8.2.1'
+  # Readdir-glob 4 uses minimatch 11 and keeps Archiver's event API.
+  'archiver@8.0.0>readdir-glob': '4.0.1'
+  # Keep both forms of editor metadata on Content's Zod 4 converter.
+  '@nuxt/content@3.17.0>zod': '4.6.7'
+
+# Drop each patch with its override once the parent supports the new API.
+patchedDependencies:
+  '@mapbox/node-pre-gyp@2.0.3': patches/@mapbox__node-pre-gyp@2.0.3.patch
+  '@nuxt/content@3.17.0': patches/@nuxt__content@3.17.0.patch

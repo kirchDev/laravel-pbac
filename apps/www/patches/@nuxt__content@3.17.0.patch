@@ -1,0 +1,46 @@
+diff --git a/dist/chunks/zod4.cjs b/dist/chunks/zod4.cjs
+index 245704a0bf56b02023dee78c809b40ffef13c4b6..4e31f6456c897df13747effc7e488a4567ff490a 100644
+--- a/dist/chunks/zod4.cjs
++++ b/dist/chunks/zod4.cjs
+@@ -7,6 +7,7 @@ function toJSONSchema(_schema, name) {
+   try {
+     const baseSchema = v4.z.toJSONSchema(schema, {
+       target: "draft-7",
++      io: "input",
+       unrepresentable: "any",
+       override: (ctx) => {
+         const def = ctx.zodSchema._zod?.def;
+@@ -14,7 +15,9 @@ function toJSONSchema(_schema, name) {
+           ctx.jsonSchema.type = "string";
+           ctx.jsonSchema.format = "date";
+         }
+-        if (def?.$content) {
++        if (def?.editor) {
++          ctx.jsonSchema.$content = { editor: def.editor };
++        } else if (def?.$content) {
+           ctx.jsonSchema.$content = def.$content;
+         }
+       }
+diff --git a/dist/chunks/zod4.mjs b/dist/chunks/zod4.mjs
+index 6530d037bb37476763059ccee6ff0ffa2549fdbe..d1a6c1b5d031ccd4a2253c0a643753cbc6d39c8f 100644
+--- a/dist/chunks/zod4.mjs
++++ b/dist/chunks/zod4.mjs
+@@ -5,6 +5,7 @@ function toJSONSchema(_schema, name) {
+   try {
+     const baseSchema = z.toJSONSchema(schema, {
+       target: "draft-7",
++      io: "input",
+       unrepresentable: "any",
+       override: (ctx) => {
+         const def = ctx.zodSchema._zod?.def;
+@@ -12,7 +13,9 @@ function toJSONSchema(_schema, name) {
+           ctx.jsonSchema.type = "string";
+           ctx.jsonSchema.format = "date";
+         }
+-        if (def?.$content) {
++        if (def?.editor) {
++          ctx.jsonSchema.$content = { editor: def.editor };
++        } else if (def?.$content) {
+           ctx.jsonSchema.$content = def.$content;
+         }
+       }
