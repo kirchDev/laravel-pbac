@@ -1,5 +1,15 @@
 # Changelog
 
+# 0.14.0 (2026-12-29)
+
+## Features
+
+- accept enums as role and permission names (#216, [763f246](https://github.com/kirchdev/laravel-pbac/commit/763f246f1e558b785c7e63e1077872f8f90fba1f))
+
+## Bug Fixes
+
+- **migrations:** use the direct endpoint of a pooled PBAC connection (#217, [2d3f21e](https://github.com/kirchdev/laravel-pbac/commit/2d3f21e7952135a510a90edd5668b7ebc549e9b8))
+
 # 0.13.2 (2026-12-29)
 
 ## Bug Fixes
