@@ -1,5 +1,11 @@
 # Changelog
 
+# 0.14.1 (2026-12-29)
+
+## Documentation
+
+- verify Boost examples against Laravel authorization (#221, [9d92efe](https://github.com/kirchdev/laravel-pbac/commit/9d92efe19dd35d6801ddf0d17769db5ee1c64cb7)) [#195](https://github.com/kirchdev/laravel-pbac/issues/195)
+
 # 0.14.0 (2026-12-29)
 
 ## Features
