@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Gate;
+use KirchDev\Pbac\Facades\Pbac;
+use KirchDev\Pbac\Tests\Fixtures\User;
 
 /**
  * The directory Laravel Boost discovers this package's resources in. Boost reads the consumer's
@@ -65,6 +68,42 @@ function boostSkillDirectories(): array
     sort($directories);
 
     return array_values($directories);
+}
+
+function pbacSkill(): string
+{
+    return (string) file_get_contents(boostPath('skills/pbac-development/SKILL.md'));
+}
+
+/**
+ * Ignore spacing between tokens while retaining setup comments and string literals.
+ *
+ * @return list<string>
+ */
+function pbacSkillTokens(string $php): array
+{
+    $tokens = PhpToken::tokenize('<?php '.$php);
+
+    return array_column(array_filter($tokens, fn (PhpToken $token) => $token->id !== T_WHITESPACE), 'text');
+}
+
+/**
+ * Match the complete PHP block to the imported facade and test closure.
+ * Execute only the test code so Markdown never becomes executable input.
+ *
+ * @param  class-string  $facade
+ */
+function runPbacSkillExample(string $facade, Closure $example): void
+{
+    $source = new ReflectionFunction($example);
+    $lines = file($source->getFileName());
+    $body = array_slice($lines, $source->getStartLine(), $source->getEndLine() - $source->getStartLine() - 1);
+    $code = "use {$facade};\n".implode('', $body);
+
+    preg_match_all('/^ {0,3}```php\h*\R(.*?)^ {0,3}```\h*\r?$/ms', pbacSkill(), $blocks);
+    expect(array_map(pbacSkillTokens(...), $blocks[1]))->toContain(pbacSkillTokens($code));
+
+    $example();
 }
 
 /**
@@ -275,6 +314,62 @@ it('calls nothing on $assist that Boost does not expose', function () {
 
 it('ships a pbac-development skill', function () {
     expect(boostSkillDirectories())->toContain(boostPath('skills').'/pbac-development');
+});
+
+it('points readers of the rendered guideline to the PBAC skill', function () {
+    expect(renderGuideline(boostPath('guidelines/core.blade.php')))
+        ->toContain('Use the `pbac-development` skill');
+});
+
+it('keeps Blade date formatting outside the scope of the PBAC skill', function () {
+    $introduction = str(pbacSkill())->after('# PBAC development')->before("\n## ")->squish();
+
+    expect((string) $introduction)->toContain('Skip this skill when formatting a date in a Blade view.');
+});
+
+it('grants the skill example permission only in the assigned project', function () {
+    $user = User::create(['name' => 'Editor', 'email' => 'editor@example.test']);
+    $project = projectContext(1);
+
+    runPbacSkillExample(Pbac::class, function () use ($user, $project) {
+        // Use a persisted $user and $project with no other grants or policies for posts.update.
+        expect(Pbac::currentContexts())->toBe([]);
+
+        $roleClass = config('pbac.models.role');
+        $role = $roleClass::findOrCreate('editor', $project);
+        $role->givePermissionTo('posts.update');
+        $user->assignRole($role, context: $project);
+
+        expect(Pbac::inContext($project, fn () => $user->can('posts.update')))->toBeTrue();
+        expect($user->can('posts.update'))->toBeFalse();
+    });
+
+    expect(Pbac::inContext(projectContext(2), fn () => $user->can('posts.update')))->toBeFalse();
+});
+
+it('lets the native gate decide the skill example until PBAC manages the ability', function () {
+    $user = User::create(['name' => 'Exporter', 'email' => 'exporter@example.test']);
+    $other = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
+
+    runPbacSkillExample(Gate::class, function () use ($user, $other) {
+        // Use two persisted users ($user and $other) with no applicable PBAC policies.
+        $permissionClass = config('pbac.models.permission');
+        expect($permissionClass::query()->where('name', 'reports.export')->exists())->toBeFalse();
+
+        config([
+            'pbac.gate.manage_existing_permissions_only' => true,
+            'pbac.gate.fallback_to_laravel_gates' => true,
+        ]);
+
+        Gate::define('reports.export', fn ($actor) => $actor->is($user));
+        expect($user->can('reports.export'))->toBeTrue();
+        expect($other->can('reports.export'))->toBeFalse();
+
+        $permissionClass::findOrCreate('reports.export');
+        expect($user->can('reports.export'))->toBeFalse();
+    });
+
+    expect(Pbac::lastDecision()?->reason())->toBe('pbac.no_matching_role_permission');
 });
 
 it('gives every skill the frontmatter Boost requires', function () {

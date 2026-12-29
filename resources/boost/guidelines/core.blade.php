@@ -4,6 +4,8 @@
 native `Gate` integration and a request-scoped decision cache. Everything is configured in
 `config/pbac.php`.
 
+Use the `pbac-development` skill for role grants, context-scoped checks and Gate fallback.
+
 ## Setup order (do not reorder)
 - Publish the config first: `{{ $assist->artisanCommand('vendor:publish --tag=pbac-config') }}`.
 - Set `pbac.keys.*` (`id` / `uuid` / `ulid`) in it now — the migrations read the config at run time
