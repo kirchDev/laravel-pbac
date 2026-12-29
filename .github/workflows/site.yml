@@ -87,14 +87,14 @@ jobs:
           retention-days: 1
 
   # A job of its own, so that no build step runs where the token is. The token
-  # comes from the `production` environment and reaches only this Worker.
+  # comes from the `docs` environment and reaches only this Worker.
   publish:
     name: Publish
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
-      name: production
+      name: docs
       url: https://laravel-pbac.duxt.page
     steps:
       - uses: actions/checkout@v7

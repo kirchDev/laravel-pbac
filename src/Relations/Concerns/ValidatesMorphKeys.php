@@ -130,7 +130,7 @@ trait ValidatesMorphKeys
     /**
      * @param  array<string, mixed>  $attributes
      * @param  array<string, mixed>  $joining
-     * @return TRelated&object{pivot: TPivot}
+     * @return TRelated
      */
     public function forceCreate(array $attributes = [], array $joining = [], $touch = true)
     {
