@@ -9,9 +9,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\UniqueConstraintViolationException;
 use KirchDev\Pbac\Authorization\PermissionResolver;
 use KirchDev\Pbac\Relations\RolePermissionRelation;
+use KirchDev\Pbac\Support\EnumName;
 use KirchDev\Pbac\Support\ModelIdentifier;
 use KirchDev\Pbac\Support\PbacConnection;
 use KirchDev\Pbac\Support\PermissionName;
+use UnitEnum;
 
 /**
  * @template TRoleModel of Role = Role
@@ -72,8 +74,9 @@ class Permission extends Model
             ->withPivot(['target_type', $targetMorphKey, 'condition']);
     }
 
-    public static function findOrCreate(string $name): static
+    public static function findOrCreate(UnitEnum|string $name): static
     {
+        $name = EnumName::from($name);
         $query = static::query();
         $permission = PermissionName::find(clone $query, $name);
         if ($permission !== null) {
@@ -87,8 +90,8 @@ class Permission extends Model
         }
     }
 
-    public static function findByName(string $name): static
+    public static function findByName(UnitEnum|string $name): static
     {
-        return PermissionName::findOrFail(static::query(), $name);
+        return PermissionName::findOrFail(static::query(), EnumName::from($name));
     }
 }
