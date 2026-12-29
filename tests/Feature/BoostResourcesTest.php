@@ -76,18 +76,32 @@ function pbacSkill(): string
 }
 
 /**
- * Match the complete PHP block to the test closure, ignoring indentation.
- * Execute only the test code so Markdown never becomes executable input.
+ * Ignore spacing between tokens while retaining setup comments and string literals.
+ *
+ * @return list<string>
  */
-function runPbacSkillExample(Closure $example): void
+function pbacSkillTokens(string $php): array
+{
+    $tokens = PhpToken::tokenize('<?php '.$php);
+
+    return array_column(array_filter($tokens, fn (PhpToken $token) => $token->id !== T_WHITESPACE), 'text');
+}
+
+/**
+ * Match the complete PHP block to the imported facade and test closure.
+ * Execute only the test code so Markdown never becomes executable input.
+ *
+ * @param  class-string  $facade
+ */
+function runPbacSkillExample(string $facade, Closure $example): void
 {
     $source = new ReflectionFunction($example);
     $lines = file($source->getFileName());
     $body = array_slice($lines, $source->getStartLine(), $source->getEndLine() - $source->getStartLine() - 1);
-    $code = implode("\n", array_map(trim(...), $body));
-    $skill = implode("\n", array_map(trim(...), explode("\n", pbacSkill())));
+    $code = "use {$facade};\n".implode('', $body);
 
-    expect("\n{$skill}\n")->toContain("\n```php\n{$code}\n```\n");
+    preg_match_all('/^ {0,3}```php\h*\R(.*?)^ {0,3}```\h*\r?$/ms', pbacSkill(), $blocks);
+    expect(array_map(pbacSkillTokens(...), $blocks[1]))->toContain(pbacSkillTokens($code));
 
     $example();
 }
@@ -317,7 +331,10 @@ it('grants the skill example permission only in the assigned project', function 
     $user = User::create(['name' => 'Editor', 'email' => 'editor@example.test']);
     $project = projectContext(1);
 
-    runPbacSkillExample(function () use ($user, $project) {
+    runPbacSkillExample(Pbac::class, function () use ($user, $project) {
+        // Use a persisted $user and $project with no other grants or policies for posts.update.
+        expect(Pbac::currentContexts())->toBe([]);
+
         $roleClass = config('pbac.models.role');
         $role = $roleClass::findOrCreate('editor', $project);
         $role->givePermissionTo('posts.update');
@@ -334,7 +351,11 @@ it('lets the native gate decide the skill example until PBAC manages the ability
     $user = User::create(['name' => 'Exporter', 'email' => 'exporter@example.test']);
     $other = User::create(['name' => 'Reader', 'email' => 'reader@example.test']);
 
-    runPbacSkillExample(function () use ($user, $other) {
+    runPbacSkillExample(Gate::class, function () use ($user, $other) {
+        // Use two persisted users ($user and $other) with no applicable PBAC policies.
+        $permissionClass = config('pbac.models.permission');
+        expect($permissionClass::query()->where('name', 'reports.export')->exists())->toBeFalse();
+
         config([
             'pbac.gate.manage_existing_permissions_only' => true,
             'pbac.gate.fallback_to_laravel_gates' => true,
@@ -344,7 +365,6 @@ it('lets the native gate decide the skill example until PBAC manages the ability
         expect($user->can('reports.export'))->toBeTrue();
         expect($other->can('reports.export'))->toBeFalse();
 
-        $permissionClass = config('pbac.models.permission');
         $permissionClass::findOrCreate('reports.export');
         expect($user->can('reports.export'))->toBeFalse();
     });

@@ -18,11 +18,15 @@ sharper type is worth having, name your own classes in the generics: `@use HasRo
 RoleAssignment>` on the authorizable and `@extends Role<Permission, RolePermission>` on a model
 override, and `roles()` and `permissions()` keep them.
 
-In a Pest test, start with a persisted `$user` and `$project`, no active context and no other
-grant or policy for `posts.update`. Import `KirchDev\Pbac\Facades\Pbac`. The editor can update
-posts only while that project is active.
+Test a project-scoped grant in Pest. In both Pest examples, put the `use` statement at
+the top of the file and run the remaining lines inside a test.
 
 ```php
+use KirchDev\Pbac\Facades\Pbac;
+
+// Use a persisted $user and $project with no other grants or policies for posts.update.
+expect(Pbac::currentContexts())->toBe([]);
+
 $roleClass = config('pbac.models.role');
 $role = $roleClass::findOrCreate('editor', $project);
 $role->givePermissionTo('posts.update');
@@ -89,12 +93,16 @@ configured fallback determines whether Laravel continues to its own gates and po
 | `pbac.gate.manage_existing_permissions_only` | `true` leaves unknown abilities unmanaged unless an all-permission policy denies them. `false` denies them. |
 | `pbac.gate.fallback_to_laravel_gates`        | `true` passes unmanaged abilities to Laravel. `false` denies them.                                          |
 
-In a Pest test, use two persisted users (`$user` and `$other`) and import
-`Illuminate\Support\Facades\Gate`. Start without a `reports.export` permission or any
-applicable PBAC policies. Laravel's gate allows only `$user`. Once you create the
-permission without granting it, PBAC's denial is final even for `$user`.
+Check the same ability before and after creating its permission. Once PBAC manages it,
+a denial is final even for a user the native gate would allow.
 
 ```php
+use Illuminate\Support\Facades\Gate;
+
+// Use two persisted users ($user and $other) with no applicable PBAC policies.
+$permissionClass = config('pbac.models.permission');
+expect($permissionClass::query()->where('name', 'reports.export')->exists())->toBeFalse();
+
 config([
     'pbac.gate.manage_existing_permissions_only' => true,
     'pbac.gate.fallback_to_laravel_gates' => true,
@@ -104,7 +112,6 @@ Gate::define('reports.export', fn ($actor) => $actor->is($user));
 expect($user->can('reports.export'))->toBeTrue();
 expect($other->can('reports.export'))->toBeFalse();
 
-$permissionClass = config('pbac.models.permission');
 $permissionClass::findOrCreate('reports.export');
 expect($user->can('reports.export'))->toBeFalse();
 ```
