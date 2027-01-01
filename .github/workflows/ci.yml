@@ -28,14 +28,14 @@ jobs:
     name: CI
     permissions:
       contents: read
-    uses: kirchDev/workflows/.github/workflows/_ci-check.yml@0a717ed55ff19ce24c100bf33d61e99d1392c9ab # v0.28.0
+    uses: kirchDev/workflows/.github/workflows/_ci-check.yml@96160be15e53d7f5866de236a9b82db12abc6e9a # v0.31.1
 
   php:
     name: PHP
     permissions:
       contents: read
       pull-requests: write
-    uses: kirchDev/workflows/.github/workflows/_ci-laravel.yml@0a717ed55ff19ce24c100bf33d61e99d1392c9ab # v0.28.0
+    uses: kirchDev/workflows/.github/workflows/_ci-laravel.yml@96160be15e53d7f5866de236a9b82db12abc6e9a # v0.31.1
     with:
       php-versions: '["8.4", "8.5"]'
       laravel-versions: '["13.*"]'
